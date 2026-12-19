@@ -1,12 +1,19 @@
 package com.example
 
+import androidx.compose.ui.geometry.Offset
+import com.example.data.BoardPageData
 import com.example.data.MeasureUnit
+import com.example.data.PageSerializer
 import com.example.data.ShapeKind
 import com.example.data.StrokePoint
+import com.example.data.TableElement
+import com.example.math.EquationFormatter
 import com.example.math.Geometry3DCalculator
 import com.example.math.MathEngine
 import com.example.math.ShapeRecognizer
 import com.example.science.PeriodicTableData
+import com.example.ui.canvas.InstrumentSnapping
+import com.example.ui.canvas.RulerInstrumentState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -92,5 +99,38 @@ class BoardSyncCoreTest {
         val linear = Geometry3DCalculator.solveQuadratic(0.0, 2.0, -8.0)
         assertEquals("Linear equation", linear.summary)
         assertEquals("x = 4", linear.rootsLine)
+    }
+
+    @Test
+    fun `equation formatter recognizes and styles math and science equations`() {
+        assertTrue(EquationFormatter.looksLikeEquation("x^2 + 2x + 1 = 0"))
+        assertTrue(EquationFormatter.looksLikeEquation("2H2 + O2 -> 2H2O"))
+        assertEquals("x² + 2x + 1 = 0", EquationFormatter.format("x^2 + 2x + 1 = 0", onlyIfEquation = true))
+        assertEquals("2H₂ + O₂ → 2H₂O", EquationFormatter.format("2H2 + O2 -> 2H2O", onlyIfEquation = true))
+        assertEquals("√(a² + b²)", EquationFormatter.format("sqrt(a^2 + b^2)", onlyIfEquation = true))
+        assertEquals("Ca(OH)₂", EquationFormatter.format("Ca(OH)2"))
+        // Plain prose stays untouched when onlyIfEquation = true
+        assertEquals("Hello world", EquationFormatter.format("Hello world", onlyIfEquation = true))
+    }
+
+    @Test
+    fun `ruler snapping locks start near zero and measures exact line length`() {
+        val ruler = RulerInstrumentState(initialX = 100f, initialY = 200f, initialAngleDeg = 0f).apply {
+            widthPx = 600f
+            heightPx = 100f
+        }
+        val snap = InstrumentSnapping.trySnapToRuler(
+            rawStartScreen = Offset(112f, 208f), // close to 0 mark on top edge
+            rawEndScreen = Offset(300f, 224f),   // 200px from 0 mark = 5 cm on 15cm/600px ruler
+            ruler = ruler,
+            unit = MeasureUnit.CM,
+            rulerTotalCm = 15.0,
+        )
+        assertNotNull(snap)
+        assertEquals(100f, snap!!.start.x, 0.5f)
+        assertEquals(200f, snap.start.y, 0.5f)
+        assertEquals(300f, snap.end.x, 0.5f)
+        assertEquals(200f, snap.end.y, 0.5f)
+        assertTrue(snap.label.contains("0 → 5 cm"))
     }
 }

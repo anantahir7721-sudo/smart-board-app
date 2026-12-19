@@ -58,10 +58,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.material.icons.rounded.Science
 import com.example.data.BoardBackground
 import com.example.data.GridPattern
 import com.example.data.MeasureUnit
 import com.example.data.ShapeKind
+import com.example.math.EquationFormatter
 import com.example.ui.theme.InkPresetColors
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.StickyNoteColors
@@ -361,19 +363,96 @@ fun TextInputDialog(
 ) {
     var text by remember { mutableStateOf("") }
     var sizePx by remember { mutableStateOf(34f) }
+    var autoFormatEq by remember { mutableStateOf(true) }
+    val isEq = remember(text) { EquationFormatter.looksLikeEquation(text) }
+    val formattedPreview = remember(text, autoFormatEq) {
+        if (autoFormatEq) EquationFormatter.format(text, onlyIfEquation = true) else text
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Board Text") },
+        title = { Text("Add Text / Equation") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Headline or formula") },
+                    label = { Text("Text or math/science equation") },
+                    placeholder = { Text("e.g. x^2 + 2x + 1 = 0 or 2H2 + O2 -> 2H2O") },
                     singleLine = false,
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
+
+                // Quick math & science symbols row
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    EquationFormatter.quickSymbols.forEach { sym ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clickable { text += sym },
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(sym, fontFamily = JetBrainsMonoFamily, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                // Sample equation chips
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    EquationFormatter.sampleEquations.forEach { sample ->
+                        FilterChip(
+                            selected = text == sample,
+                            onClick = { text = sample },
+                            label = { Text(EquationFormatter.format(sample), fontSize = 11.sp) },
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Auto-format equations", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = autoFormatEq, onCheckedChange = { autoFormatEq = it })
+                }
+
+                if (autoFormatEq && isEq && text.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                "Equation Recognized",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f),
+                            )
+                            Text(
+                                formattedPreview,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                }
+
                 Text("Size: ${sizePx.toInt()} px", fontFamily = JetBrainsMonoFamily, style = MaterialTheme.typography.labelLarge)
                 Slider(value = sizePx, onValueChange = { sizePx = it }, valueRange = 20f..64f)
             }
@@ -381,7 +460,8 @@ fun TextInputDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (text.isNotBlank()) onAddText(text, sizePx)
+                    val out = if (autoFormatEq) EquationFormatter.format(text, onlyIfEquation = true) else text
+                    if (out.isNotBlank()) onAddText(out, sizePx)
                     onDismiss()
                 }
             ) { Text("Place") }
@@ -395,17 +475,26 @@ fun ClassroomToolsDialog(
     timer: TimerState,
     spotlightEnabled: Boolean,
     curtainEnabled: Boolean,
+    magnifierEnabled: Boolean,
+    scoreboardEnabled: Boolean,
+    floatingTimerEnabled: Boolean,
+    palmEraseEnabled: Boolean,
     splitBoardEnabled: Boolean,
     onSetTimerPreset: (Int) -> Unit,
     onToggleTimer: () -> Unit,
     onToggleSpotlight: () -> Unit,
     onToggleCurtain: () -> Unit,
+    onToggleMagnifier: () -> Unit,
+    onToggleScoreboard: () -> Unit,
+    onToggleFloatingTimer: () -> Unit,
+    onTogglePalmErase: () -> Unit,
     onToggleSplitBoard: () -> Unit,
+    onOpenDice3D: () -> Unit,
+    onOpenNameSpinner: () -> Unit,
+    onOpenScience3D: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var diceResult by remember { mutableStateOf<String?>(null) }
-    var studentsInput by remember { mutableStateOf("Aarav, Maya, Leo, Priya, Noah, Zara") }
-    var pickedStudent by remember { mutableStateOf<String?>(null) }
+    var quickResult by remember { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -418,10 +507,10 @@ fun ClassroomToolsDialog(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Classroom Tools", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text("Classroom Widgets", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "Close classroom tools")
                     }
@@ -433,7 +522,7 @@ fun ClassroomToolsDialog(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             val mins = timer.secondsRemaining / 60
@@ -467,7 +556,8 @@ fun ClassroomToolsDialog(
                     }
                 }
 
-                // Spotlight, Curtain & Split Duel
+                // Focus & Reveal Overlays (Spotlight, Curtain, Magnifier)
+                Text("Focus & Reveal", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Presentation Spotlight", style = MaterialTheme.typography.bodyLarge)
                     Switch(checked = spotlightEnabled, onCheckedChange = { onToggleSpotlight(); onDismiss() })
@@ -477,49 +567,66 @@ fun ClassroomToolsDialog(
                     Switch(checked = curtainEnabled, onCheckedChange = { onToggleCurtain(); onDismiss() })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Magnifier Lens (Zoom Text)", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = magnifierEnabled, onCheckedChange = { onToggleMagnifier(); onDismiss() })
+                }
+
+                // Floating Classroom Widgets
+                Text("Board Widgets", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Floating Timer & Stopwatch", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = floatingTimerEnabled, onCheckedChange = { onToggleFloatingTimer(); onDismiss() })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Team Scoreboard Overlay", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = scoreboardEnabled, onCheckedChange = { onToggleScoreboard(); onDismiss() })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Split Board (2-Student Mode)", style = MaterialTheme.typography.bodyLarge)
                     Switch(checked = splitBoardEnabled, onCheckedChange = { onToggleSplitBoard() })
                 }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Palm Erase Gesture", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = palmEraseEnabled, onCheckedChange = { onTogglePalmErase() })
+                }
 
-                // Dice & Coin
+                // Interactive Activities
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = { diceResult = "Dice: ${Random.nextInt(1, 7)}" },
+                    Button(
+                        onClick = { onDismiss(); onOpenDice3D() },
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
                         Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Roll Dice")
+                        Text("3D Dice")
+                    }
+                    Button(
+                        onClick = { onDismiss(); onOpenNameSpinner() },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Spinner")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { onDismiss(); onOpenScience3D() },
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Science, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("3D Science")
                     }
                     OutlinedButton(
-                        onClick = { diceResult = "Coin: ${if (Random.nextBoolean()) "Heads" else "Tails"}" },
+                        onClick = { quickResult = "Coin: ${if (Random.nextBoolean()) "Heads" else "Tails"}" },
                         modifier = Modifier.weight(1f).height(48.dp),
                     ) {
                         Text("Flip Coin")
                     }
                 }
-                diceResult?.let {
+                quickResult?.let {
                     Text(it, fontFamily = JetBrainsMonoFamily, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                }
-
-                // Random Student Picker
-                OutlinedTextField(
-                    value = studentsInput,
-                    onValueChange = { studentsInput = it },
-                    label = { Text("Student names (comma separated)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = {
-                        val names = studentsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                        pickedStudent = names.randomOrNull()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) {
-                    Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(pickedStudent?.let { "Selected: $it (Pick Again)" } ?: "Pick Random Student")
                 }
             }
         }

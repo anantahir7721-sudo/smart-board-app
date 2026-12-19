@@ -170,6 +170,20 @@ data class ImageElement(
     val height: Float = 240f,
 )
 
+data class TableElement(
+    val id: String = UUID.randomUUID().toString(),
+    val x: Float = 120f,
+    val y: Float = 160f,
+    val rows: Int = 3,
+    val cols: Int = 3,
+    val colWidths: List<Float> = List(3) { 126f },
+    val rowHeights: List<Float> = List(3) { 48f },
+    val cells: List<List<String>> = List(3) { List(3) { "" } },
+    val headerRow: Boolean = true,
+    val borderColor: Long = 0xFF0B63CE,
+    val scaleFactor: Float = 1f,
+)
+
 data class BoardPageData(
     val pageId: String = UUID.randomUUID().toString(),
     val pageIndex: Int = 0,
@@ -181,6 +195,7 @@ data class BoardPageData(
     val texts: List<TextElement> = emptyList(),
     val stamps: List<StampElement> = emptyList(),
     val images: List<ImageElement> = emptyList(),
+    val tables: List<TableElement> = emptyList(),
 )
 
 data class LaserPoint(
@@ -409,6 +424,55 @@ object PageSerializer {
         height = o.optDouble("h", 240.0).toFloat(),
     )
 
+    fun tableToJson(t: TableElement): JSONObject = JSONObject().apply {
+        put("id", t.id)
+        put("x", round1(t.x))
+        put("y", round1(t.y))
+        put("r", t.rows)
+        put("c", t.cols)
+        put("hr", t.headerRow)
+        put("bc", t.borderColor)
+        put("sf", round1(t.scaleFactor))
+        put("cw", JSONArray().apply { t.colWidths.forEach { put(round1(it)) } })
+        put("rh", JSONArray().apply { t.rowHeights.forEach { put(round1(it)) } })
+        put("cells", JSONArray().apply {
+            t.cells.forEach { row ->
+                put(JSONArray().apply { row.forEach { put(it) } })
+            }
+        })
+    }
+
+    fun tableFromJson(o: JSONObject): TableElement {
+        val rows = o.optInt("r", 3).coerceIn(1, 20)
+        val cols = o.optInt("c", 3).coerceIn(1, 12)
+        val cwArr = o.optJSONArray("cw")
+        val colWidths = List(cols) { i ->
+            cwArr?.optDouble(i, 126.0)?.toFloat()?.coerceIn(60f, 500f) ?: 126f
+        }
+        val rhArr = o.optJSONArray("rh")
+        val rowHeights = List(rows) { i ->
+            rhArr?.optDouble(i, 48.0)?.toFloat()?.coerceIn(36f, 400f) ?: 48f
+        }
+        val cellsArr = o.optJSONArray("cells")
+        val cells = List(rows) { r ->
+            val rowArr = cellsArr?.optJSONArray(r)
+            List(cols) { c -> rowArr?.optString(c, "") ?: "" }
+        }
+        return TableElement(
+            id = o.optString("id", UUID.randomUUID().toString()),
+            x = o.optDouble("x", 120.0).toFloat(),
+            y = o.optDouble("y", 160.0).toFloat(),
+            rows = rows,
+            cols = cols,
+            colWidths = colWidths,
+            rowHeights = rowHeights,
+            cells = cells,
+            headerRow = o.optBoolean("hr", true),
+            borderColor = o.optLong("bc", 0xFF0B63CE),
+            scaleFactor = o.optDouble("sf", 1.0).toFloat().coerceIn(0.6f, 2.5f),
+        )
+    }
+
     fun serializePage(page: BoardPageData): String = JSONObject().apply {
         put("bg", page.background.name)
         put("gp", page.gridPattern.name)
@@ -418,6 +482,7 @@ object PageSerializer {
         put("texts", JSONArray().apply { page.texts.forEach { put(textToJson(it)) } })
         put("stamps", JSONArray().apply { page.stamps.forEach { put(stampToJson(it)) } })
         put("images", JSONArray().apply { page.images.forEach { put(imageToJson(it)) } })
+        put("tables", JSONArray().apply { page.tables.forEach { put(tableToJson(it)) } })
     }.toString()
 
     fun deserializePage(pageId: String, pageIndex: Int, json: String): BoardPageData {
@@ -453,6 +518,10 @@ object PageSerializer {
             o.optJSONArray("images")?.let { arr ->
                 for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { images.add(imageFromJson(it)) }
             }
+            val tables = mutableListOf<TableElement>()
+            o.optJSONArray("tables")?.let { arr ->
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { tables.add(tableFromJson(it)) }
+            }
             BoardPageData(
                 pageId = pageId,
                 pageIndex = pageIndex,
@@ -464,6 +533,7 @@ object PageSerializer {
                 texts = texts,
                 stamps = stamps,
                 images = images,
+                tables = tables,
             )
         }.getOrDefault(BoardPageData(pageId = pageId, pageIndex = pageIndex))
     }

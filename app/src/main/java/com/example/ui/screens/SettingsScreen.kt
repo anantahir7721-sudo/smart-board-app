@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -40,16 +41,21 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.update.AppUpdateInfo
 import com.example.update.UpdateUiState
 import com.example.viewmodel.BoardMemoryStats
+import com.example.viewmodel.PalmSensitivity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
     ecoRamMode: Boolean,
+    palmEraseEnabled: Boolean,
+    palmSensitivity: PalmSensitivity,
     memoryStats: BoardMemoryStats,
     updateState: UpdateUiState,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetEcoRamMode: (Boolean) -> Unit,
+    onTogglePalmErase: () -> Unit,
+    onSetPalmSensitivity: (PalmSensitivity) -> Unit,
     onSaveUpdateRepo: (String) -> Boolean,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: (AppUpdateInfo) -> Unit,
@@ -129,6 +135,41 @@ fun SettingsScreen(
                             )
                         }
                         Switch(checked = ecoRamMode, onCheckedChange = onSetEcoRamMode)
+                    }
+                }
+            }
+
+            // Palm Erase Gesture Settings
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Rounded.PanTool, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Palm Erase", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Rest your palm or flat hand (or stylus eraser end) on the panel to erase strokes & shapes naturally.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = palmEraseEnabled, onCheckedChange = { onTogglePalmErase() })
+                    }
+                    if (palmEraseEnabled) {
+                        Text("Palm Detection Sensitivity", style = MaterialTheme.typography.labelLarge)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PalmSensitivity.entries.forEach { level ->
+                                FilterChip(
+                                    selected = palmSensitivity == level,
+                                    onClick = { onSetPalmSensitivity(level) },
+                                    label = { Text(level.label) },
+                                )
+                            }
+                        }
                     }
                 }
             }

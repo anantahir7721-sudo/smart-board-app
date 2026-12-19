@@ -23,7 +23,9 @@ import com.example.data.StampElement
 import com.example.data.StickyNoteElement
 import com.example.data.StrokeElement
 import com.example.data.StrokePoint
+import com.example.data.TableElement
 import com.example.data.TextElement
+import com.example.math.EquationFormatter
 import com.example.math.ShapeRecognizer
 import com.example.network.SearchImageResult
 import com.example.network.SearchPenService
@@ -61,6 +63,12 @@ data class TimerState(
     val running: Boolean = false,
 )
 
+enum class PalmSensitivity(val label: String, val sizeThreshold: Float, val majorPxThreshold: Float) {
+    LOW("Low", 0.42f, 145f),
+    MEDIUM("Medium", 0.28f, 102f),
+    HIGH("High", 0.19f, 76f),
+}
+
 data class CanvasUiState(
     val currentScreen: AppScreen = AppScreen.HOME,
     val activeBoard: BoardEntity? = null,
@@ -82,6 +90,11 @@ data class CanvasUiState(
     val showCompass: Boolean = false,
     val showSetSquare: Boolean = false,
     val curtainEnabled: Boolean = false,
+    val magnifierEnabled: Boolean = false,
+    val scoreboardEnabled: Boolean = false,
+    val floatingTimerEnabled: Boolean = false,
+    val palmEraseEnabled: Boolean = true,
+    val palmSensitivity: PalmSensitivity = PalmSensitivity.MEDIUM,
     val spotlightEnabled: Boolean = false,
     val spotlightX: Float = 420f,
     val spotlightY: Float = 320f,
@@ -122,6 +135,10 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
                 AppThemeMode.valueOf(prefs.getString("theme_mode", AppThemeMode.SYSTEM.name) ?: "SYSTEM")
             }.getOrDefault(AppThemeMode.SYSTEM),
             ecoRamMode = prefs.getBoolean("eco_ram_mode", false),
+            palmEraseEnabled = prefs.getBoolean("palm_erase_enabled", true),
+            palmSensitivity = runCatching {
+                PalmSensitivity.valueOf(prefs.getString("palm_sensitivity", PalmSensitivity.MEDIUM.name) ?: "MEDIUM")
+            }.getOrDefault(PalmSensitivity.MEDIUM),
         )
     )
     val uiState: StateFlow<CanvasUiState> = _uiState.asStateFlow()
@@ -236,6 +253,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
                             texts = emptyList(),
                             stamps = emptyList(),
                             images = emptyList(),
+                            tables = emptyList(),
                         )
                     }
                     is SyncEvent.SetBackground -> updatePageDirect(event.pageIndex) { it.copy(background = event.bg) }
@@ -560,6 +578,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
                 texts = page.texts.map { if (it.id == elementId) it.copy(x = it.x + dx, y = it.y + dy) else it },
                 stamps = page.stamps.map { if (it.id == elementId) it.copy(x = it.x + dx, y = it.y + dy) else it },
                 images = page.images.map { if (it.id == elementId) it.copy(x = it.x + dx, y = it.y + dy) else it },
+                tables = page.tables.map { if (it.id == elementId) it.copy(x = it.x + dx, y = it.y + dy) else it },
                 shapes = page.shapes.map {
                     if (it.id == elementId) it.copy(startX = it.startX + dx, startY = it.startY + dy, endX = it.endX + dx, endY = it.endY + dy)
                     else it
@@ -572,6 +591,159 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun formatTextElementAsEquation(elementId: String) {
+        val idx = _uiState.value.activePageIndex
+        var changed = false
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                texts = page.texts.map { t ->
+                    if (t.id == elementId) {
+                        val fmt = EquationFormatter.format(t.text, onlyIfEquation = false)
+                        if (fmt != t.text) changed = true
+                        t.copy(text = fmt)
+                    } else t
+                },
+            )
+        }
+        if (changed) showToast("Formatted as equation")
+    }
+
+    // --- Smart Auto-Sizing Tables ---
+    fun addTable(rows: Int, cols: Int, headerRow: Boolean = true, borderColor: Long = _uiState.value.inkColor) {
+        val safeR = rows.coerceIn(1, 12)
+        val safeC = cols.coerceIn(1, 8)
+        val table = TableElement(
+            x = 120f,
+            y = 170f,
+            rows = safeR,
+            cols = safeC,
+            colWidths = List(safeC) { 126f },
+            rowHeights = List(safeR) { 48f },
+            cells = List(safeR) { List(safeC) { "" } },
+            headerRow = headerRow,
+            borderColor = borderColor,
+        )
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = true) { it.copy(tables = it.tables + table) }
+        _uiState.update { it.copy(selectedElementId = table.id) }
+        showToast("Inserted ${safeR}×$safeC table")
+    }
+
+    fun updateTableCell(tableId: String, row: Int, col: Int, value: String) {
+        val idx = _uiState.value.activePageIndex
+        updatePageDirect(idx) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id != tableId) t else {
+                        val nextCells = t.cells.mapIndexed { r, rowList ->
+                            if (r != row) rowList else rowList.mapIndexed { c, old ->
+                                if (c == col) value else old
+                            }
+                        }
+                        t.copy(cells = nextCells)
+                    }
+                },
+            )
+        }
+    }
+
+    fun resizeTableScale(tableId: String, scale: Float) {
+        val idx = _uiState.value.activePageIndex
+        updatePageDirect(idx) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId) t.copy(scaleFactor = scale.coerceIn(0.65f, 2.2f)) else t
+                },
+            )
+        }
+    }
+
+    fun addTableRow(tableId: String) {
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId && t.rows < 16) {
+                        t.copy(
+                            rows = t.rows + 1,
+                            rowHeights = t.rowHeights + 48f,
+                            cells = t.cells + listOf(List(t.cols) { "" }),
+                        )
+                    } else t
+                },
+            )
+        }
+    }
+
+    fun addTableCol(tableId: String) {
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId && t.cols < 10) {
+                        t.copy(
+                            cols = t.cols + 1,
+                            colWidths = t.colWidths + 126f,
+                            cells = t.cells.map { it + "" },
+                        )
+                    } else t
+                },
+            )
+        }
+    }
+
+    fun removeTableRow(tableId: String) {
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId && t.rows > 1) {
+                        t.copy(
+                            rows = t.rows - 1,
+                            rowHeights = t.rowHeights.dropLast(1),
+                            cells = t.cells.dropLast(1),
+                        )
+                    } else t
+                },
+            )
+        }
+    }
+
+    fun removeTableCol(tableId: String) {
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId && t.cols > 1) {
+                        t.copy(
+                            cols = t.cols - 1,
+                            colWidths = t.colWidths.dropLast(1),
+                            cells = t.cells.map { it.dropLast(1) },
+                        )
+                    } else t
+                },
+            )
+        }
+    }
+
+    fun formatTableEquations(tableId: String) {
+        val idx = _uiState.value.activePageIndex
+        applyPageMutation(idx, broadcast = false) { page ->
+            page.copy(
+                tables = page.tables.map { t ->
+                    if (t.id == tableId) {
+                        t.copy(
+                            cells = t.cells.map { row ->
+                                row.map { cell -> EquationFormatter.format(cell, onlyIfEquation = true) }
+                            },
+                        )
+                    } else t
+                },
+            )
+        }
+        showToast("Formatted equations in table")
+    }
+
     fun deleteElementById(pageIndex: Int = _uiState.value.activePageIndex, elementId: String, broadcast: Boolean = true) {
         applyPageMutation(pageIndex, broadcast = broadcast) { p ->
             p.copy(
@@ -581,6 +753,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
                 texts = p.texts.filterNot { it.id == elementId },
                 stamps = p.stamps.filterNot { it.id == elementId },
                 images = p.images.filterNot { it.id == elementId },
+                tables = p.tables.filterNot { it.id == elementId },
             )
         }
         _uiState.update { if (it.selectedElementId == elementId) it.copy(selectedElementId = null) else it }
@@ -619,6 +792,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
                 texts = emptyList(),
                 stamps = emptyList(),
                 images = emptyList(),
+                tables = emptyList(),
             )
         }
         wifiEngine.sendClearPage(idx)
@@ -706,6 +880,21 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleCompass() = _uiState.update { it.copy(showCompass = !it.showCompass) }
     fun toggleSetSquare() = _uiState.update { it.copy(showSetSquare = !it.showSetSquare) }
     fun toggleCurtain() = _uiState.update { it.copy(curtainEnabled = !it.curtainEnabled) }
+    fun toggleMagnifier() = _uiState.update { it.copy(magnifierEnabled = !it.magnifierEnabled) }
+    fun toggleScoreboard() = _uiState.update { it.copy(scoreboardEnabled = !it.scoreboardEnabled) }
+    fun toggleFloatingTimer() = _uiState.update { it.copy(floatingTimerEnabled = !it.floatingTimerEnabled) }
+
+    fun togglePalmErase() {
+        val next = !_uiState.value.palmEraseEnabled
+        prefs.edit().putBoolean("palm_erase_enabled", next).apply()
+        _uiState.update { it.copy(palmEraseEnabled = next) }
+        showToast(if (next) "Palm Erase enabled" else "Palm Erase disabled")
+    }
+
+    fun setPalmSensitivity(level: PalmSensitivity) {
+        prefs.edit().putString("palm_sensitivity", level.name).apply()
+        _uiState.update { it.copy(palmSensitivity = level) }
+    }
     fun toggleSpotlight(broadcast: Boolean = true) {
         val next = !_uiState.value.spotlightEnabled
         _uiState.update { it.copy(spotlightEnabled = next) }

@@ -65,6 +65,11 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
+import android.view.MotionEvent
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
@@ -107,12 +112,21 @@ import com.example.data.StrokeElement
 import com.example.data.StrokePoint
 import com.example.data.distanceToSegment
 import com.example.network.WifiSyncState
+import com.example.ui.canvas.CompassInstrumentState
 import com.example.ui.canvas.CompassOverlay
 import com.example.ui.canvas.ExportHelper
+import com.example.ui.canvas.InstrumentSnapping
+import com.example.ui.canvas.MagnifierOverlay
+import com.example.ui.canvas.ProtractorInstrumentState
 import com.example.ui.canvas.ProtractorOverlay
+import com.example.ui.canvas.RulerInstrumentState
 import com.example.ui.canvas.RulerOverlay
+import com.example.ui.canvas.Science3DModelsDialog
 import com.example.ui.canvas.ScreenCurtainOverlay
+import com.example.ui.canvas.SetSquareInstrumentState
 import com.example.ui.canvas.SetSquareOverlay
+import com.example.ui.canvas.SnapKind
+import com.example.ui.canvas.SnapResult
 import com.example.ui.canvas.SpotlightOverlay
 import com.example.ui.canvas.drawBoardBackground
 import com.example.ui.canvas.drawDiagramStamp
@@ -122,7 +136,13 @@ import com.example.ui.canvas.drawVectorStroke
 import com.example.ui.components.BoardBackgroundDialog
 import com.example.ui.components.ClassroomToolsDialog
 import com.example.ui.components.ColorStrokeDialog
+import com.example.ui.components.CreateTableDialog
+import com.example.ui.components.Dice3DDialog
+import com.example.ui.components.FloatingTimerStopwatchOverlay
+import com.example.ui.components.InteractiveTableView
 import com.example.ui.components.MathScienceToolkitDialog
+import com.example.ui.components.NameSpinnerDialog
+import com.example.ui.components.ScoreboardOverlay
 import com.example.ui.components.SearchPenDialog
 import com.example.ui.components.ShapePickerDialog
 import com.example.ui.components.StickyNoteEditorDialog
@@ -136,6 +156,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CanvasWorkspaceScreen(
     uiState: CanvasUiState,
@@ -155,14 +176,30 @@ fun CanvasWorkspaceScreen(
     val activeStrokePoints = remember { mutableStateListOf<StrokePoint>() }
     var previewShape by remember { mutableStateOf<ShapeElement?>(null) }
 
+    // Shared geometry states for magnetic instrument snapping
+    val rulerState = remember { RulerInstrumentState() }
+    val protractorState = remember { ProtractorInstrumentState() }
+    val compassState = remember { CompassInstrumentState() }
+    val setSquareState = remember { SetSquareInstrumentState() }
+    var snapAnchorScreen by remember { mutableStateOf<Offset?>(null) }
+    var activeSnap by remember { mutableStateOf<SnapResult?>(null) }
+
+    // Palm erase live contact state
+    var isPalmErasing by remember { mutableStateOf(false) }
+    var palmIndicatorPos by remember { mutableStateOf<Offset?>(null) }
+
     var showColorDialog by remember { mutableStateOf(false) }
     var showShapeDialog by remember { mutableStateOf(false) }
     var showBgDialog by remember { mutableStateOf(false) }
     var showStickyDialog by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
+    var showTableDialog by remember { mutableStateOf(false) }
     var showMathLab by remember { mutableStateOf(false) }
     var showClassroomDialog by remember { mutableStateOf(false) }
     var showSearchPenDialog by remember { mutableStateOf(false) }
+    var showDice3DDialog by remember { mutableStateOf(false) }
+    var showNameSpinnerDialog by remember { mutableStateOf(false) }
+    var showScience3DDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -189,6 +226,38 @@ fun CanvasWorkspaceScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInteropFilter { event ->
+                    if (!uiState.palmEraseEnabled) return@pointerInteropFilter false
+                    val action = event.actionMasked
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        val wasPalm = isPalmErasing
+                        isPalmErasing = false
+                        palmIndicatorPos = null
+                        return@pointerInteropFilter wasPalm
+                    }
+                    val sens = uiState.palmSensitivity
+                    val toolIsEraser = event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
+                    val largeTouch = event.getSize(0) >= sens.sizeThreshold || event.getTouchMajor(0) >= sens.majorPxThreshold
+                    val multiPalm = event.pointerCount >= 3
+                    if (toolIsEraser || largeTouch || multiPalm) {
+                        var sumX = 0f
+                        var sumY = 0f
+                        for (i in 0 until event.pointerCount) {
+                            sumX += event.getX(i)
+                            sumY += event.getY(i)
+                        }
+                        val cx = sumX / event.pointerCount.coerceAtLeast(1)
+                        val cy = sumY / event.pointerCount.coerceAtLeast(1)
+                        val screenPos = Offset(cx, cy)
+                        isPalmErasing = true
+                        palmIndicatorPos = screenPos
+                        activeStrokePoints.clear()
+                        activeSnap = null
+                        eraseNear(toWorld(screenPos), page, viewModel, hitRadius = 48f)
+                        return@pointerInteropFilter true
+                    }
+                    false
+                }
                 .pointerInput(
                     uiState.selectedTool,
                     uiState.inkColor,
@@ -198,6 +267,10 @@ fun CanvasWorkspaceScreen(
                     uiState.showShapeDimensions,
                     uiState.shapeFilled,
                     uiState.splitBoardEnabled,
+                    uiState.showRuler,
+                    uiState.showProtractor,
+                    uiState.showCompass,
+                    uiState.showSetSquare,
                     panOffset,
                     zoom,
                 ) {
@@ -224,6 +297,8 @@ fun CanvasWorkspaceScreen(
                                     DrawingTool.MAGIC_SHAPE -> {
                                         val isRightSplit = uiState.splitBoardEnabled && screenPos.x > size.width / 2f
                                         activeStrokeColor = if (isRightSplit) uiState.splitSecondColor else uiState.inkColor
+                                        snapAnchorScreen = screenPos
+                                        activeSnap = null
                                         activeStrokePoints.clear()
                                         activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
                                     }
@@ -262,7 +337,33 @@ fun CanvasWorkspaceScreen(
                                     DrawingTool.NEON,
                                     DrawingTool.RAINBOW,
                                     DrawingTool.DASHED,
-                                    DrawingTool.ARROW_PEN,
+                                    DrawingTool.ARROW_PEN -> {
+                                        val anchor = snapAnchorScreen ?: change.position
+                                        val snap = (if (uiState.showRuler) InstrumentSnapping.trySnapToRuler(anchor, change.position, rulerState, uiState.selectedUnit) else null)
+                                            ?: (if (uiState.showProtractor) InstrumentSnapping.trySnapToProtractor(anchor, change.position, protractorState, uiState.selectedUnit) else null)
+                                            ?: (if (uiState.showCompass) InstrumentSnapping.trySnapToCompass(anchor, change.position, compassState) else null)
+                                            ?: (if (uiState.showSetSquare) InstrumentSnapping.trySnapToSetSquare(anchor, change.position, setSquareState, uiState.selectedUnit) else null)
+                                        if (snap != null) {
+                                            activeSnap = snap
+                                            activeStrokePoints.clear()
+                                            if (snap.kind == SnapKind.PROTRACTOR_ARC || snap.kind == SnapKind.COMPASS) {
+                                                InstrumentSnapping.buildArcPoints(
+                                                    snap.arcCenter, snap.arcRadius, snap.arcStartRad, snap.arcEndRad,
+                                                ).forEach { sp ->
+                                                    val wp = toWorld(sp)
+                                                    activeStrokePoints.add(StrokePoint(wp.x, wp.y, 1f))
+                                                }
+                                            } else {
+                                                val ws = toWorld(snap.start)
+                                                val we = toWorld(snap.end)
+                                                activeStrokePoints.add(StrokePoint(ws.x, ws.y, 1f))
+                                                activeStrokePoints.add(StrokePoint(we.x, we.y, 1f))
+                                            }
+                                        } else {
+                                            activeSnap = null
+                                            activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
+                                        }
+                                    }
                                     DrawingTool.MAGIC_SHAPE -> {
                                         activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
                                     }
@@ -291,13 +392,31 @@ fun CanvasWorkspaceScreen(
                                     DrawingTool.DASHED,
                                     DrawingTool.ARROW_PEN,
                                     DrawingTool.MAGIC_SHAPE -> {
-                                        if (activeStrokePoints.isNotEmpty()) {
+                                        val snap = activeSnap
+                                        if (snap != null && (snap.kind == SnapKind.RULER || snap.kind == SnapKind.SET_SQUARE || snap.kind == SnapKind.PROTRACTOR_BASE || snap.kind == SnapKind.PROTRACTOR_RAY)) {
+                                            val ws = toWorld(snap.start)
+                                            val we = toWorld(snap.end)
+                                            viewModel.addShape(
+                                                ShapeElement(
+                                                    kind = ShapeKind.LINE,
+                                                    startX = ws.x,
+                                                    startY = ws.y,
+                                                    endX = we.x,
+                                                    endY = we.y,
+                                                    color = activeStrokeColor,
+                                                    strokeWidth = uiState.strokeWidth,
+                                                )
+                                            )
+                                            viewModel.showToast("Snapped: ${snap.label}")
+                                        } else if (activeStrokePoints.isNotEmpty()) {
                                             viewModel.commitStroke(
                                                 points = activeStrokePoints.toList(),
                                                 colorOverride = activeStrokeColor,
                                             )
-                                            activeStrokePoints.clear()
                                         }
+                                        activeStrokePoints.clear()
+                                        activeSnap = null
+                                        snapAnchorScreen = null
                                     }
                                     DrawingTool.SHAPE -> {
                                         previewShape?.let { viewModel.addShape(it) }
@@ -309,6 +428,8 @@ fun CanvasWorkspaceScreen(
                             onDragCancel = {
                                 activeStrokePoints.clear()
                                 previewShape = null
+                                activeSnap = null
+                                snapAnchorScreen = null
                             },
                         )
                     }
@@ -357,6 +478,21 @@ fun CanvasWorkspaceScreen(
                         start = Offset(midX, 0f),
                         end = Offset(midX, size.height),
                         strokeWidth = 3.5f,
+                    )
+                }
+
+                // Palm Eraser Contact Ring Indicator
+                palmIndicatorPos?.let { p ->
+                    drawCircle(
+                        color = Color(0xFFEF4444).copy(alpha = 0.18f),
+                        radius = 52f,
+                        center = p,
+                    )
+                    drawCircle(
+                        color = Color(0xFFEF4444).copy(alpha = 0.75f),
+                        radius = 52f,
+                        center = p,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
                     )
                 }
             }
@@ -454,19 +590,62 @@ fun CanvasWorkspaceScreen(
                     )
                 }
             }
+            // 4b. Smart Auto-Sizing Interactive Tables in world space
+            page.tables.forEach { table ->
+                InteractiveTableView(
+                    table = table,
+                    panOffset = panOffset,
+                    zoom = zoom,
+                    selected = uiState.selectedElementId == table.id,
+                    onSelect = { viewModel.selectElement(table.id) },
+                    onMove = { dx, dy -> viewModel.moveElement(table.id, dx, dy) },
+                    onResizeScale = { sc -> viewModel.resizeTableScale(table.id, sc) },
+                    onCellChange = { r, c, value -> viewModel.updateTableCell(table.id, r, c, value) },
+                    onAddRow = { viewModel.addTableRow(table.id) },
+                    onAddCol = { viewModel.addTableCol(table.id) },
+                    onRemoveRow = { viewModel.removeTableRow(table.id) },
+                    onRemoveCol = { viewModel.removeTableCol(table.id) },
+                    onFormatEquations = { viewModel.formatTableEquations(table.id) },
+                    onDelete = { viewModel.deleteElementById(elementId = table.id) },
+                )
+            }
+        }
+
+        // Live magnetic instrument snap measurement badge
+        activeSnap?.let { snap ->
+            val midX = (snap.start.x + snap.end.x) / 2f
+            val midY = min(snap.start.y, snap.end.y) - 42f
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 6.dp,
+                modifier = Modifier.offset { IntOffset((midX - 58f).roundToInt().coerceAtLeast(16), midY.roundToInt().coerceAtLeast(80)) },
+            ) {
+                Text(
+                    text = snap.label,
+                    fontFamily = JetBrainsMonoFamily,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
 
         // 5. Interactive Math Instruments Overlays
         if (uiState.showRuler) {
             RulerOverlay(
+                state = rulerState,
                 onDrawRuledLine = { start, end ->
+                    val ws = toWorld(start)
+                    val we = toWorld(end)
                     viewModel.addShape(
                         ShapeElement(
                             kind = ShapeKind.LINE,
-                            startX = start.x,
-                            startY = start.y,
-                            endX = end.x,
-                            endY = end.y,
+                            startX = ws.x,
+                            startY = ws.y,
+                            endX = we.x,
+                            endY = we.y,
                             color = uiState.inkColor,
                             strokeWidth = uiState.strokeWidth,
                         )
@@ -476,18 +655,40 @@ fun CanvasWorkspaceScreen(
             )
         }
         if (uiState.showProtractor) {
-            ProtractorOverlay(onClose = { viewModel.toggleProtractor() })
+            ProtractorOverlay(
+                state = protractorState,
+                onDrawAngleRay = { start, end, deg ->
+                    val ws = toWorld(start)
+                    val we = toWorld(end)
+                    viewModel.addShape(
+                        ShapeElement(
+                            kind = ShapeKind.LINE,
+                            startX = ws.x,
+                            startY = ws.y,
+                            endX = we.x,
+                            endY = we.y,
+                            color = uiState.inkColor,
+                            strokeWidth = uiState.strokeWidth,
+                        )
+                    )
+                    viewModel.showToast("Drew ${deg.roundToInt()}° ray")
+                },
+                onClose = { viewModel.toggleProtractor() },
+            )
         }
         if (uiState.showCompass) {
             CompassOverlay(
+                state = compassState,
                 onStampCircle = { center, radius ->
+                    val wc = toWorld(center)
+                    val wr = radius / zoom
                     viewModel.addShape(
                         ShapeElement(
                             kind = ShapeKind.CIRCLE,
-                            startX = center.x - radius,
-                            startY = center.y - radius,
-                            endX = center.x + radius,
-                            endY = center.y + radius,
+                            startX = wc.x - wr,
+                            startY = wc.y - wr,
+                            endX = wc.x + wr,
+                            endY = wc.y + wr,
                             color = uiState.inkColor,
                             strokeWidth = uiState.strokeWidth,
                         )
@@ -497,7 +698,32 @@ fun CanvasWorkspaceScreen(
             )
         }
         if (uiState.showSetSquare) {
-            SetSquareOverlay(onClose = { viewModel.toggleSetSquare() })
+            SetSquareOverlay(
+                state = setSquareState,
+                onClose = { viewModel.toggleSetSquare() },
+            )
+        }
+        if (uiState.magnifierEnabled) {
+            MagnifierOverlay(
+                page = page,
+                panOffset = panOffset,
+                boardZoom = zoom,
+                ecoRamMode = uiState.ecoRamMode,
+                laserPoints = uiState.laserPoints,
+                laserNowMs = laserNowMs,
+                onClose = { viewModel.toggleMagnifier() },
+            )
+        }
+        if (uiState.scoreboardEnabled) {
+            ScoreboardOverlay(onClose = { viewModel.toggleScoreboard() })
+        }
+        if (uiState.floatingTimerEnabled) {
+            FloatingTimerStopwatchOverlay(
+                timer = uiState.timer,
+                onSetTimerPreset = { viewModel.setTimerPreset(it) },
+                onToggleTimer = { viewModel.toggleTimer() },
+                onClose = { viewModel.toggleFloatingTimer() },
+            )
         }
         if (uiState.spotlightEnabled) {
             SpotlightOverlay(
@@ -530,8 +756,9 @@ fun CanvasWorkspaceScreen(
             }
         }
 
-        // Selected Element Floating Delete Pill
+        // Selected Element Floating Action Pill (with Format Equation button for text)
         uiState.selectedElementId?.let { selId ->
+            val isTextSelected = page.texts.any { it.id == selId }
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -548,6 +775,11 @@ fun CanvasWorkspaceScreen(
                     Icon(Icons.Rounded.OpenWith, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Drag to move", style = MaterialTheme.typography.labelLarge)
+                    if (isTextSelected) {
+                        IconButton(onClick = { viewModel.formatTextElementAsEquation(selId) }) {
+                            Icon(Icons.Rounded.Functions, contentDescription = "Format as equation", tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                     IconButton(onClick = { viewModel.deleteElementById(elementId = selId) }) {
                         Icon(Icons.Rounded.Delete, contentDescription = "Delete selected", tint = MaterialTheme.colorScheme.error)
                     }
@@ -748,7 +980,10 @@ fun CanvasWorkspaceScreen(
                 DockToolButton("Note", Icons.Rounded.StickyNote2, false) {
                     showStickyDialog = true
                 }
-                DockToolButton("Text", Icons.Rounded.TextFields, false) {
+                DockToolButton("Table", Icons.Rounded.TableChart, showTableDialog) {
+                    showTableDialog = true
+                }
+                DockToolButton("Text/Eq", Icons.Rounded.TextFields, false) {
                     showTextDialog = true
                 }
                 DockToolButton("Image", Icons.Rounded.AddPhotoAlternate, false) {
@@ -808,6 +1043,13 @@ fun CanvasWorkspaceScreen(
             onDismiss = { showStickyDialog = false },
         )
     }
+    if (showTableDialog) {
+        CreateTableDialog(
+            borderColor = uiState.inkColor,
+            onCreateTable = { r, c, hdr, col -> viewModel.addTable(r, c, hdr, col) },
+            onDismiss = { showTableDialog = false },
+        )
+    }
     if (showTextDialog) {
         TextInputDialog(
             onAddText = { txt, sz -> viewModel.addTextElement(txt, fontSize = sz) },
@@ -834,13 +1076,42 @@ fun CanvasWorkspaceScreen(
             timer = uiState.timer,
             spotlightEnabled = uiState.spotlightEnabled,
             curtainEnabled = uiState.curtainEnabled,
+            magnifierEnabled = uiState.magnifierEnabled,
+            scoreboardEnabled = uiState.scoreboardEnabled,
+            floatingTimerEnabled = uiState.floatingTimerEnabled,
+            palmEraseEnabled = uiState.palmEraseEnabled,
             splitBoardEnabled = uiState.splitBoardEnabled,
             onSetTimerPreset = { viewModel.setTimerPreset(it) },
             onToggleTimer = { viewModel.toggleTimer() },
             onToggleSpotlight = { viewModel.toggleSpotlight() },
             onToggleCurtain = { viewModel.toggleCurtain() },
+            onToggleMagnifier = { viewModel.toggleMagnifier() },
+            onToggleScoreboard = { viewModel.toggleScoreboard() },
+            onToggleFloatingTimer = { viewModel.toggleFloatingTimer() },
+            onTogglePalmErase = { viewModel.togglePalmErase() },
             onToggleSplitBoard = { viewModel.toggleSplitBoard() },
+            onOpenDice3D = { showDice3DDialog = true },
+            onOpenNameSpinner = { showNameSpinnerDialog = true },
+            onOpenScience3D = { showScience3DDialog = true },
             onDismiss = { showClassroomDialog = false },
+        )
+    }
+    if (showDice3DDialog) {
+        Dice3DDialog(
+            onStampResult = { res -> viewModel.addTextElement(res, fontSize = 30f) },
+            onDismiss = { showDice3DDialog = false },
+        )
+    }
+    if (showNameSpinnerDialog) {
+        NameSpinnerDialog(
+            onPickWinner = { res -> viewModel.addTextElement(res, fontSize = 32f) },
+            onDismiss = { showNameSpinnerDialog = false },
+        )
+    }
+    if (showScience3DDialog) {
+        Science3DModelsDialog(
+            onStampInfo = { info -> viewModel.addStickyNote(info, 0xFFBFDBFE) },
+            onDismiss = { showScience3DDialog = false },
         )
     }
     if (showClearConfirm) {
@@ -890,8 +1161,12 @@ private fun DockToolButton(
     }
 }
 
-private fun eraseNear(world: Offset, page: com.example.data.BoardPageData, viewModel: BoardSyncViewModel) {
-    val hitRadius = 26f
+private fun eraseNear(
+    world: Offset,
+    page: com.example.data.BoardPageData,
+    viewModel: BoardSyncViewModel,
+    hitRadius: Float = 26f,
+) {
     for (s in page.strokes.asReversed()) {
         for (i in 0 until s.points.size) {
             val p = s.points[i]

@@ -44,6 +44,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -59,45 +61,60 @@ fun RulerOverlay(
     onDrawRuledLine: (start: Offset, end: Offset) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    state: RulerInstrumentState = remember { RulerInstrumentState() },
 ) {
-    var posX by remember { mutableFloatStateOf(120f) }
-    var posY by remember { mutableFloatStateOf(260f) }
-    var angleDeg by remember { mutableFloatStateOf(0f) }
-
     Box(
         modifier = modifier
-            .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-            .rotate(angleDeg)
+            .offset { IntOffset(state.posX.roundToInt(), state.posY.roundToInt()) }
+            .rotate(state.angleDeg)
             .size(width = 360.dp, height = 74.dp)
+            .onSizeChanged {
+                state.widthPx = it.width.toFloat()
+                state.heightPx = it.height.toFloat()
+            }
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xE8F8FAFC))
-            .border(1.5.dp, Color(0xFF0B63CE).copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+            .border(1.5.dp, Color(0xFF0B63CE).copy(alpha = 0.78f), RoundedCornerShape(10.dp))
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
                     change.consume()
-                    val rad = Math.toRadians(angleDeg.toDouble())
+                    val rad = Math.toRadians(state.angleDeg.toDouble())
                     val dx = (dragAmount.x * cos(rad) - dragAmount.y * sin(rad)).toFloat()
                     val dy = (dragAmount.x * sin(rad) + dragAmount.y * cos(rad)).toFloat()
-                    posX += dx
-                    posY += dy
+                    state.posX += dx
+                    state.posY += dy
                 }
             },
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val totalCm = 15
             val stepPx = size.width / totalCm
+            // Magnetic 0-mark highlight dot
+            drawCircle(Color(0xFF0F766E).copy(alpha = 0.24f), radius = 14.dp.toPx(), center = Offset(4f, 0f))
             for (i in 0..(totalCm * 5)) {
                 val x = i * (stepPx / 5f)
                 val isCm = i % 5 == 0
                 val tickH = if (isCm) 22.dp.toPx() else 11.dp.toPx()
                 drawLine(
-                    color = if (isCm) Color(0xFF0F172A) else Color(0xFF475569),
+                    color = when {
+                        i == 0 -> Color(0xFF0F766E)
+                        isCm -> Color(0xFF0F172A)
+                        else -> Color(0xFF475569)
+                    },
                     start = Offset(x, 0f),
                     end = Offset(x, tickH),
-                    strokeWidth = if (isCm) 2f else 1.1f,
+                    strokeWidth = if (i == 0) 4f else if (isCm) 2f else 1.1f,
                 )
-                if (isCm && i > 0 && i < totalCm * 5) {
-                    drawStampText("${i / 5}", x, 35.dp.toPx(), Color(0xFF0F172A), 22f, bold = true, center = true)
+                if (isCm && i < totalCm * 5) {
+                    drawStampText(
+                        "${i / 5}",
+                        if (i == 0) 10.dp.toPx() else x,
+                        35.dp.toPx(),
+                        if (i == 0) Color(0xFF0F766E) else Color(0xFF0F172A),
+                        22f,
+                        bold = true,
+                        center = true,
+                    )
                 }
             }
         }
@@ -109,25 +126,25 @@ fun RulerOverlay(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
-                text = "${angleDeg.roundToInt()}°",
+                text = "${state.angleDeg.roundToInt()}°  •  Snap ON",
                 fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF0B63CE),
                 modifier = Modifier.padding(start = 6.dp, end = 4.dp),
             )
             IconButton(
-                onClick = { angleDeg = (angleDeg + 15f) % 360f },
+                onClick = { state.angleDeg = (state.angleDeg + 15f) % 360f },
             ) {
                 Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate ruler", tint = Color(0xFF0B63CE), modifier = Modifier.size(18.dp))
             }
             IconButton(
                 onClick = {
-                    val rad = Math.toRadians(angleDeg.toDouble())
-                    val len = 620f
-                    val start = Offset(posX + 40f, posY + 10f)
-                    val end = Offset(start.x + (len * cos(rad)).toFloat(), start.y + (len * sin(rad)).toFloat())
-                    onDrawRuledLine(start, end)
+                    val zero = InstrumentSnapping.rulerZeroPoint(state, topEdge = true)
+                    val rad = Math.toRadians(state.angleDeg.toDouble())
+                    val len = state.widthPx.coerceAtLeast(320f)
+                    val end = Offset(zero.x + (len * cos(rad)).toFloat(), zero.y + (len * sin(rad)).toFloat())
+                    onDrawRuledLine(zero, end)
                 },
             ) {
                 Icon(Icons.Rounded.Straighten, contentDescription = "Trace line", tint = Color(0xFF0F766E), modifier = Modifier.size(18.dp))
@@ -143,20 +160,25 @@ fun RulerOverlay(
 fun ProtractorOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    state: ProtractorInstrumentState = remember { ProtractorInstrumentState() },
+    onDrawAngleRay: ((start: Offset, end: Offset, angleDeg: Float) -> Unit)? = null,
 ) {
-    var posX by remember { mutableFloatStateOf(160f) }
-    var posY by remember { mutableFloatStateOf(180f) }
-    var rayAngle by remember { mutableFloatStateOf(45f) }
+    val bottomPadPx = with(LocalDensity.current) { 16.dp.toPx() }
+    state.bottomPaddingPx = bottomPadPx
 
     Box(
         modifier = modifier
-            .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
+            .offset { IntOffset(state.posX.roundToInt(), state.posY.roundToInt()) }
             .size(width = 300.dp, height = 165.dp)
+            .onSizeChanged {
+                state.widthPx = it.width.toFloat()
+                state.heightPx = it.height.toFloat()
+            }
             .pointerInput(Unit) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    posX += drag.x
-                    posY += drag.y
+                    state.posX += drag.x
+                    state.posY += drag.y
                 }
             },
     ) {
@@ -209,7 +231,7 @@ fun ProtractorOverlay(
                 }
             }
             // Measurement ray
-            val mRad = Math.toRadians(180.0 + rayAngle)
+            val mRad = Math.toRadians(180.0 + state.rayAngleDeg)
             drawLine(
                 color = Color(0xFFD97706),
                 start = center,
@@ -228,14 +250,25 @@ fun ProtractorOverlay(
                 modifier = Modifier.padding(horizontal = 8.dp),
             ) {
                 Text(
-                    text = "∠ ${rayAngle.roundToInt()}°",
+                    text = "∠ ${state.rayAngleDeg.roundToInt()}°",
                     fontFamily = JetBrainsMonoFamily,
                     color = Color(0xFFFBBF24),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                IconButton(onClick = { rayAngle = (rayAngle + 15f) % 181f }) {
+                IconButton(onClick = { state.rayAngleDeg = (state.rayAngleDeg + 15f) % 181f }) {
                     Icon(Icons.Rounded.RotateRight, contentDescription = "Step angle", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+                if (onDrawAngleRay != null) {
+                    IconButton(onClick = {
+                        val r = state.widthPx * 0.48f
+                        val c = Offset(state.posX + state.widthPx / 2f, state.posY + state.heightPx - state.bottomPaddingPx)
+                        val mRad = Math.toRadians(180.0 + state.rayAngleDeg)
+                        val end = Offset(c.x + (r * cos(mRad)).toFloat(), c.y + (r * sin(mRad)).toFloat())
+                        onDrawAngleRay(c, end, state.rayAngleDeg)
+                    }) {
+                        Icon(Icons.Rounded.Straighten, contentDescription = "Draw angle ray", tint = Color(0xFF4FD1C5), modifier = Modifier.size(18.dp))
+                    }
                 }
                 IconButton(onClick = onClose) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close protractor", tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
@@ -250,20 +283,20 @@ fun CompassOverlay(
     onStampCircle: (center: Offset, radius: Float) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    state: CompassInstrumentState = remember { CompassInstrumentState() },
 ) {
-    var cx by remember { mutableFloatStateOf(300f) }
-    var cy by remember { mutableFloatStateOf(320f) }
-    var radius by remember { mutableFloatStateOf(120f) }
+    val sizeDp = ((state.radiusPx * 2f) / 2.2f).coerceIn(140f, 340f).dp
+    val halfPx = with(LocalDensity.current) { (sizeDp / 2f).toPx() }
 
     Box(
         modifier = modifier
-            .offset { IntOffset((cx - radius).roundToInt(), (cy - radius).roundToInt()) }
-            .size(((radius * 2f) / 2.2f).coerceIn(140f, 340f).dp)
+            .offset { IntOffset((state.centerX - halfPx).roundToInt(), (state.centerY - halfPx).roundToInt()) }
+            .size(sizeDp)
             .pointerInput(Unit) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    cx += drag.x
-                    cy += drag.y
+                    state.centerX += drag.x
+                    state.centerY += drag.y
                 }
             },
     ) {
@@ -282,7 +315,7 @@ fun CompassOverlay(
             )
             drawLine(Color(0xFF0F766E), center, Offset(center.x + r, center.y), 2.5f)
             drawCircle(Color(0xFFDC2626), 6.dp.toPx(), center)
-            drawStampText("r=${(radius / 25f).toInt()}cm", center.x + r * 0.45f, center.y - 10f, Color(0xFF0F766E), 22f, bold = true, center = true)
+            drawStampText("r=${String.format(java.util.Locale.US, "%.1f", r / 25f)}cm", center.x + r * 0.45f, center.y - 10f, Color(0xFF0F766E), 22f, bold = true, center = true)
         }
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -290,13 +323,13 @@ fun CompassOverlay(
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp)) {
-                IconButton(onClick = { radius = (radius - 20f).coerceAtLeast(60f) }) {
+                IconButton(onClick = { state.radiusPx = (state.radiusPx - 20f).coerceAtLeast(60f) }) {
                     Text("-", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
-                IconButton(onClick = { radius = (radius + 20f).coerceAtMost(240f) }) {
+                IconButton(onClick = { state.radiusPx = (state.radiusPx + 20f).coerceAtMost(280f) }) {
                     Text("+", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 }
-                IconButton(onClick = { onStampCircle(Offset(cx + 120f, cy + 120f), radius) }) {
+                IconButton(onClick = { onStampCircle(Offset(state.centerX, state.centerY), halfPx - 4f) }) {
                     Text("Draw", color = Color(0xFF4FD1C5), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                 }
                 IconButton(onClick = onClose) {
@@ -311,21 +344,20 @@ fun CompassOverlay(
 fun SetSquareOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    state: SetSquareInstrumentState = remember { SetSquareInstrumentState() },
 ) {
-    var posX by remember { mutableFloatStateOf(190f) }
-    var posY by remember { mutableFloatStateOf(240f) }
-    var rot by remember { mutableFloatStateOf(0f) }
-
     Box(
         modifier = modifier
-            .offset { IntOffset(posX.roundToInt(), posY.roundToInt()) }
-            .rotate(rot)
+            .offset { IntOffset(state.posX.roundToInt(), state.posY.roundToInt()) }
+            .rotate(state.angleDeg)
             .size(210.dp)
+            .onSizeChanged { state.sizePx = it.width.toFloat() }
             .pointerInput(Unit) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    posX += drag.x
-                    posY += drag.y
+                    val rad = Math.toRadians(state.angleDeg.toDouble())
+                    state.posX += (drag.x * cos(rad) - drag.y * sin(rad)).toFloat()
+                    state.posY += (drag.x * sin(rad) + drag.y * cos(rad)).toFloat()
                 }
             },
     ) {
@@ -351,7 +383,7 @@ fun SetSquareOverlay(
             drawStampText("45°", size.width - 68f, size.height - 18f, Color(0xFF0C4A6E), 18f, bold = true)
         }
         Row(modifier = Modifier.align(Alignment.BottomStart).padding(2.dp)) {
-            IconButton(onClick = { rot = (rot + 45f) % 360f }) {
+            IconButton(onClick = { state.angleDeg = (state.angleDeg + 45f) % 360f }) {
                 Icon(Icons.Rounded.RotateRight, contentDescription = "Rotate set square", tint = Color(0xFF0284C7), modifier = Modifier.size(18.dp))
             }
             IconButton(onClick = onClose) {
