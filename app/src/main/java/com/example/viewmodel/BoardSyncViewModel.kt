@@ -1048,6 +1048,11 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
         return ok
     }
 
+    fun setUpdateToken(token: String) {
+        updateManager.setGitHubToken(token)
+        showToast(if (token.isBlank()) "Token cleared" else "Private repo token saved")
+    }
+
     fun downloadAndOpenUpdate(info: AppUpdateInfo) {
         viewModelScope.launch {
             updateManager.downloadAndOpenUpdate(info)

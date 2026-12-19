@@ -57,6 +57,7 @@ fun SettingsScreen(
     onTogglePalmErase: () -> Unit,
     onSetPalmSensitivity: (PalmSensitivity) -> Unit,
     onSaveUpdateRepo: (String) -> Boolean,
+    onSaveUpdateToken: (String) -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: (AppUpdateInfo) -> Unit,
     onOpenInstallPermission: () -> Unit,
@@ -206,6 +207,7 @@ fun SettingsScreen(
             AppUpdatesSettingsCard(
                 updateState = updateState,
                 onSaveRepo = onSaveUpdateRepo,
+                onSaveToken = onSaveUpdateToken,
                 onCheckNow = onCheckUpdates,
                 onDownloadAndInstall = onDownloadUpdate,
                 onOpenInstallPermission = onOpenInstallPermission,

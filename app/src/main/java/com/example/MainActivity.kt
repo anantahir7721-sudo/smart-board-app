@@ -126,6 +126,7 @@ class MainActivity : ComponentActivity() {
                                 onTogglePalmErase = { vm.togglePalmErase() },
                                 onSetPalmSensitivity = { vm.setPalmSensitivity(it) },
                                 onSaveUpdateRepo = { vm.setUpdateRepository(it) },
+                                onSaveUpdateToken = { vm.setUpdateToken(it) },
                                 onCheckUpdates = { vm.checkForUpdates(silentIfUnconfigured = false) },
                                 onDownloadUpdate = { vm.downloadAndOpenUpdate(it) },
                                 onOpenInstallPermission = { vm.openInstallPermissionSettings() },

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.InstallMobile
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -39,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -243,12 +245,15 @@ fun UpdateAvailableDialog(
 fun AppUpdatesSettingsCard(
     updateState: UpdateUiState,
     onSaveRepo: (String) -> Boolean,
+    onSaveToken: (String) -> Unit = {},
     onCheckNow: () -> Unit,
     onDownloadAndInstall: (AppUpdateInfo) -> Unit,
     onOpenInstallPermission: () -> Unit,
     onRetryInstall: () -> Unit,
 ) {
     var repoInput by remember(updateState.configuredRepo) { mutableStateOf(updateState.configuredRepo) }
+    var showTokenField by remember { mutableStateOf(false) }
+    var tokenInput by remember { mutableStateOf("") }
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -285,7 +290,7 @@ fun AppUpdatesSettingsCard(
                     onClick = { onSaveRepo(repoInput) },
                     modifier = Modifier.weight(1f).height(48.dp),
                 ) {
-                    Text("Save Repo")
+                    Text("Save Repo", maxLines = 1, softWrap = false)
                 }
                 Button(
                     onClick = {
@@ -296,7 +301,7 @@ fun AppUpdatesSettingsCard(
                         }
                     },
                     enabled = updateState.status !is UpdateStatus.Checking && updateState.status !is UpdateStatus.Downloading,
-                    modifier = Modifier.weight(1f).height(48.dp),
+                    modifier = Modifier.weight(1.15f).height(48.dp),
                 ) {
                     if (updateState.status is UpdateStatus.Checking) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -304,7 +309,54 @@ fun AppUpdatesSettingsCard(
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     Spacer(Modifier.width(6.dp))
-                    Text("Check Now")
+                    Text("Check Now", maxLines = 1, softWrap = false)
+                }
+            }
+
+            // Optional Private Repo Token section
+            TextButton(
+                onClick = { showTokenField = !showTokenField },
+                modifier = Modifier.height(48.dp),
+            ) {
+                Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (updateState.hasToken) "Private repo token saved (tap to change)"
+                    else "Using a Private repo? Add token (optional)",
+                    fontSize = 12.sp,
+                )
+            }
+            if (showTokenField) {
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = { Text("GitHub Token (Contents: Read)") },
+                    placeholder = { Text("github_pat_...") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    if (updateState.hasToken) {
+                        OutlinedButton(
+                            onClick = {
+                                tokenInput = ""
+                                onSaveToken("")
+                                showTokenField = false
+                            },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                        ) { Text("Clear Token", maxLines = 1) }
+                    }
+                    Button(
+                        onClick = {
+                            onSaveToken(tokenInput)
+                            tokenInput = ""
+                            showTokenField = false
+                        },
+                        enabled = tokenInput.isNotBlank(),
+                        modifier = Modifier.weight(1f).height(48.dp),
+                    ) { Text("Save Token", maxLines = 1) }
                 }
             }
 

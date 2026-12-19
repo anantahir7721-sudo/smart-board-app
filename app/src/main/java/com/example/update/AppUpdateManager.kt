@@ -29,6 +29,7 @@ data class AppUpdateInfo(
     val commitSha: String = "",
     val publishedAt: String = "",
     val sha256: String = "",
+    val assetApiUrl: String = "",
 )
 
 sealed interface UpdateStatus {
@@ -55,6 +56,7 @@ sealed interface UpdateStatus {
 
 data class UpdateUiState(
     val configuredRepo: String = "",
+    val hasToken: Boolean = false,
     val currentVersionName: String = BuildConfig.VERSION_NAME,
     val currentVersionCode: Int = BuildConfig.VERSION_CODE,
     val status: UpdateStatus = UpdateStatus.Idle,
@@ -71,6 +73,7 @@ class AppUpdateManager(private val context: Context) {
     companion object {
         private const val PREFS_NAME = "boardsync_updater"
         private const val KEY_REPO = "github_repo"
+        private const val KEY_TOKEN = "github_token"
         private const val KEY_LAST_SHA = "last_installed_sha"
         private const val UPDATE_DIR = "updates"
         private const val APK_FILE_NAME = "BoardSync-latest.apk"
@@ -81,7 +84,10 @@ class AppUpdateManager(private val context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
-        UpdateUiState(configuredRepo = loadEffectiveRepo())
+        UpdateUiState(
+            configuredRepo = loadEffectiveRepo(),
+            hasToken = loadToken().isNotBlank(),
+        )
     )
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
 
@@ -93,6 +99,20 @@ class AppUpdateManager(private val context: Context) {
         val saved = prefs.getString(KEY_REPO, null)?.trim().orEmpty()
         if (saved.isNotEmpty()) return saved
         return BuildConfig.UPDATE_REPO.trim()
+    }
+
+    private fun loadToken(): String = prefs.getString(KEY_TOKEN, null)?.trim().orEmpty()
+
+    fun setGitHubToken(rawToken: String) {
+        val clean = rawToken.trim()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_TOKEN).apply()
+        } else {
+            prefs.edit().putString(KEY_TOKEN, clean).apply()
+        }
+        _state.update {
+            it.copy(hasToken = clean.isNotEmpty(), status = UpdateStatus.Idle)
+        }
     }
 
     fun setRepository(rawRepo: String): Boolean {
@@ -147,11 +167,22 @@ class AppUpdateManager(private val context: Context) {
 
         withContext(Dispatchers.IO) {
             runCatching {
-                fetchFromVersionManifest(repo) ?: fetchFromGitHubApi(repo)
+                val token = loadToken().takeIf { it.isNotBlank() }
+                // For private repos with a token, query GitHub API directly (release downloads redirect to auth-gated URLs).
+                if (token != null) {
+                    fetchFromGitHubApi(repo, token)
+                } else {
+                    fetchFromVersionManifest(repo) ?: fetchFromGitHubApi(repo, null)
+                }
             }.onSuccess { info ->
                 if (info == null) {
                     if (!silentIfUnconfigured) {
-                        _state.update { it.copy(status = UpdateStatus.Error("No 'latest' APK release found for $repo yet.")) }
+                        val hint = if (loadToken().isBlank()) {
+                            "No public 'latest' APK release found for $repo. Make sure the repo is Public (or add a read-only GitHub token below for a Private repo) and the Release finished publishing."
+                        } else {
+                            "No published APK release found for $repo with the saved token. Check repo name, token 'Contents: Read' permission, and GitHub Releases."
+                        }
+                        _state.update { it.copy(status = UpdateStatus.Error(hint)) }
                     } else {
                         _state.update { it.copy(status = UpdateStatus.Idle) }
                     }
@@ -195,49 +226,89 @@ class AppUpdateManager(private val context: Context) {
     }
 
     private fun fetchFromVersionManifest(repo: String): AppUpdateInfo? {
-        val url = "https://github.com/$repo/releases/download/latest/version.json?t=${System.currentTimeMillis()}"
-        val body = httpGetString(url) ?: return null
-        val o = JSONObject(body)
-        val apkUrl = o.optString("apkUrl", "").trim()
-        if (!apkUrl.startsWith("https://")) return null
-        return AppUpdateInfo(
-            versionCode = o.optInt("versionCode", 0),
-            versionName = o.optString("versionName", "latest"),
-            apkUrl = apkUrl,
-            releaseNotes = o.optString("releaseNotes", "Bug fixes and improvements"),
-            commitSha = o.optString("commitSha", ""),
-            publishedAt = o.optString("publishedAt", ""),
-            sha256 = o.optString("sha256", "").lowercase(),
-        )
+        return runCatching {
+            val url = "https://github.com/$repo/releases/download/latest/version.json?t=${System.currentTimeMillis()}"
+            val body = httpGetString(url) ?: return null
+            val o = JSONObject(body)
+            val apkUrl = o.optString("apkUrl", "").trim()
+            if (!apkUrl.startsWith("https://")) return null
+            AppUpdateInfo(
+                versionCode = o.optInt("versionCode", 0),
+                versionName = o.optString("versionName", "latest"),
+                apkUrl = apkUrl,
+                releaseNotes = o.optString("releaseNotes", "Bug fixes and improvements"),
+                commitSha = o.optString("commitSha", ""),
+                publishedAt = o.optString("publishedAt", ""),
+                sha256 = o.optString("sha256", "").lowercase(),
+            )
+        }.getOrNull()
     }
 
-    private fun fetchFromGitHubApi(repo: String): AppUpdateInfo? {
-        val url = "https://api.github.com/repos/$repo/releases/tags/latest"
-        val body = httpGetString(url, accept = "application/vnd.github+json") ?: return null
-        val o = JSONObject(body)
+    private fun fetchFromGitHubApi(repo: String, token: String?): AppUpdateInfo? {
+        // Try exact 'latest' tag, then GitHub's 'latest' release pointer, then newest non-draft release
+        val candidates = listOf(
+            "https://api.github.com/repos/$repo/releases/tags/latest",
+            "https://api.github.com/repos/$repo/releases/latest",
+            "https://api.github.com/repos/$repo/releases?per_page=1",
+        )
+        for (url in candidates) {
+            val body = httpGetString(
+                url,
+                accept = "application/vnd.github+json",
+                bearerToken = token,
+            ) ?: continue
+            val releaseObj = runCatching {
+                val trimmed = body.trim()
+                if (trimmed.startsWith("[")) {
+                    val arr = org.json.JSONArray(trimmed)
+                    var firstPublished: JSONObject? = null
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        if (!item.optBoolean("draft", false)) {
+                            firstPublished = item
+                            break
+                        }
+                    }
+                    firstPublished
+                } else {
+                    JSONObject(trimmed)
+                }
+            }.getOrNull() ?: continue
+
+            val parsed = parseReleaseObject(releaseObj)
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun parseReleaseObject(o: JSONObject): AppUpdateInfo? {
         val assets = o.optJSONArray("assets") ?: return null
         var apkUrl: String? = null
+        var assetApiUrl = ""
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name", "")
             val dl = asset.optString("browser_download_url", "")
             if (name.endsWith(".apk", ignoreCase = true) && dl.startsWith("https://")) {
                 apkUrl = dl
+                assetApiUrl = asset.optString("url", "")
                 break
             }
         }
         val finalUrl = apkUrl ?: return null
-        val tag = o.optString("name", "Latest")
+        val tag = o.optString("name", "").ifBlank { o.optString("tag_name", "Latest") }
+        val bodyText = o.optString("body", "")
         val extractedCode = Regex("build\\s+(\\d+)", RegexOption.IGNORE_CASE)
-            .find(o.optString("body", ""))
+            .find(bodyText)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: (BuildConfig.VERSION_CODE + 1)
         return AppUpdateInfo(
             versionCode = extractedCode,
             versionName = tag,
             apkUrl = finalUrl,
-            releaseNotes = o.optString("body", "New APK available").take(240),
+            releaseNotes = bodyText.ifBlank { "New APK available" }.take(240),
             publishedAt = o.optString("published_at", ""),
+            assetApiUrl = assetApiUrl,
         )
     }
 
@@ -260,7 +331,18 @@ class AppUpdateManager(private val context: Context) {
                 val outFile = File(updatesDir, APK_FILE_NAME)
                 targetFile = outFile
 
-                conn = openFollowingRedirects(info.apkUrl)
+                val token = loadToken().takeIf { it.isNotBlank() }
+                val downloadUrl = if (token != null && info.assetApiUrl.startsWith("https://")) {
+                    info.assetApiUrl
+                } else {
+                    info.apkUrl
+                }
+                val downloadAccept = if (token != null && info.assetApiUrl.startsWith("https://")) {
+                    "application/octet-stream"
+                } else {
+                    "*/*"
+                }
+                conn = openFollowingRedirects(downloadUrl, accept = downloadAccept, bearerToken = token)
                 val code = conn.responseCode
                 if (code !in 200..299) {
                     throw IllegalStateException("Server returned HTTP $code")
@@ -386,11 +468,17 @@ class AppUpdateManager(private val context: Context) {
         openDownloadedApk(info, file)
     }
 
-    private fun httpGetString(urlString: String, accept: String = "application/json"): String? {
-        val conn = openFollowingRedirects(urlString, accept)
+    private fun httpGetString(
+        urlString: String,
+        accept: String = "application/json",
+        bearerToken: String? = null,
+    ): String? {
+        val conn = openFollowingRedirects(urlString, accept, bearerToken = bearerToken)
         return try {
             val code = conn.responseCode
             if (code == 404) return null
+            if (code == 401) throw IllegalStateException("GitHub token invalid or expired (HTTP 401)")
+            if (code == 403 || code == 429) throw IllegalStateException("GitHub rate limit or access denied (HTTP $code)")
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
@@ -402,12 +490,17 @@ class AppUpdateManager(private val context: Context) {
         startUrl: String,
         accept: String = "*/*",
         maxRedirects: Int = 5,
+        bearerToken: String? = null,
     ): HttpURLConnection {
         var current = startUrl
+        val originHost = runCatching { URL(startUrl).host }.getOrDefault("")
         repeat(maxRedirects + 1) {
             if (!current.startsWith("https://")) {
                 throw SecurityException("Only HTTPS URLs are permitted for updates.")
             }
+            val currentHost = runCatching { URL(current).host }.getOrDefault("")
+            val sendAuth = bearerToken != null && (currentHost.equals(originHost, ignoreCase = true) ||
+                currentHost.endsWith("github.com", ignoreCase = true))
             val conn = (URL(current).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = CONNECT_TIMEOUT_MS
@@ -415,6 +508,9 @@ class AppUpdateManager(private val context: Context) {
                 requestMethod = "GET"
                 setRequestProperty("Accept", accept)
                 setRequestProperty("User-Agent", "BoardSync-Android/${BuildConfig.VERSION_NAME}")
+                if (sendAuth) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
                 useCaches = false
             }
             val code = conn.responseCode
