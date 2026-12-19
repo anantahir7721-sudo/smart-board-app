@@ -218,7 +218,7 @@ fun UpdateAvailableDialog(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = info.releaseNotes.ifBlank { "A newer APK build is ready on GitHub Releases." },
+                    text = info.releaseNotes.ifBlank { "A newer version of BoardSync is ready to install." },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
@@ -251,7 +251,6 @@ fun AppUpdatesSettingsCard(
     onOpenInstallPermission: () -> Unit,
     onRetryInstall: () -> Unit,
 ) {
-    var repoInput by remember(updateState.configuredRepo) { mutableStateOf(updateState.configuredRepo) }
     var showTokenField by remember { mutableStateOf(false) }
     var tokenInput by remember { mutableStateOf("") }
 
@@ -265,7 +264,7 @@ fun AppUpdatesSettingsCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("App Updates (GitHub Latest)", style = MaterialTheme.typography.titleMedium)
+                    Text("App Updates", style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = "Installed: v${updateState.currentVersionName} (build ${updateState.currentVersionCode})",
                         fontFamily = JetBrainsMonoFamily,
@@ -275,45 +274,21 @@ fun AppUpdatesSettingsCard(
                 }
             }
 
-            OutlinedTextField(
-                value = repoInput,
-                onValueChange = { repoInput = it },
-                label = { Text("GitHub Repository (owner/repo)") },
-                placeholder = { Text("yourname/boardsync") },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMonoFamily),
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { onSaveRepo(repoInput) },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                ) {
-                    Text("Save Repo", maxLines = 1, softWrap = false)
+            Button(
+                onClick = onCheckNow,
+                enabled = updateState.status !is UpdateStatus.Checking && updateState.status !is UpdateStatus.Downloading,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                if (updateState.status is UpdateStatus.Checking) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 }
-                Button(
-                    onClick = {
-                        if (repoInput.trim() != updateState.configuredRepo && repoInput.isNotBlank()) {
-                            if (onSaveRepo(repoInput)) onCheckNow()
-                        } else {
-                            onCheckNow()
-                        }
-                    },
-                    enabled = updateState.status !is UpdateStatus.Checking && updateState.status !is UpdateStatus.Downloading,
-                    modifier = Modifier.weight(1.15f).height(48.dp),
-                ) {
-                    if (updateState.status is UpdateStatus.Checking) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    } else {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    Text("Check Now", maxLines = 1, softWrap = false)
-                }
+                Spacer(Modifier.width(8.dp))
+                Text("Check for Updates", maxLines = 1, softWrap = false)
             }
 
-            // Optional Private Repo Token section
+            // Optional access token section for private update feeds
             TextButton(
                 onClick = { showTokenField = !showTokenField },
                 modifier = Modifier.height(48.dp),
@@ -321,8 +296,8 @@ fun AppUpdatesSettingsCard(
                 Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    if (updateState.hasToken) "Private repo token saved (tap to change)"
-                    else "Using a Private repo? Add token (optional)",
+                    if (updateState.hasToken) "Access token saved (tap to change)"
+                    else "Access token (optional)",
                     fontSize = 12.sp,
                 )
             }
@@ -330,8 +305,7 @@ fun AppUpdatesSettingsCard(
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
-                    label = { Text("GitHub Token (Contents: Read)") },
-                    placeholder = { Text("github_pat_...") },
+                    label = { Text("Read-only access token") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFamily),
@@ -389,7 +363,7 @@ fun AppUpdatesSettingsCard(
             }
 
             Text(
-                text = "Every push to main builds BoardSync-latest.apk in the 'latest' GitHub Release. New builds auto-prompt here, download inside the app, and open the installer automatically.",
+                text = "New updates are checked automatically, downloaded inside the app, and opened to install.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

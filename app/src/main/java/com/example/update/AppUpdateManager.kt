@@ -158,7 +158,7 @@ class AppUpdateManager(private val context: Context) {
         if (repo.isEmpty()) {
             if (!silentIfUnconfigured) {
                 _state.update {
-                    it.copy(status = UpdateStatus.Error("Set your GitHub repo (owner/repo) in Settings to enable updates."))
+                    it.copy(status = UpdateStatus.Error("Updates are not configured for this build."))
                 }
             }
             return
@@ -178,9 +178,9 @@ class AppUpdateManager(private val context: Context) {
                 if (info == null) {
                     if (!silentIfUnconfigured) {
                         val hint = if (loadToken().isBlank()) {
-                            "No public 'latest' APK release found for $repo. Make sure the repo is Public (or add a read-only GitHub token below for a Private repo) and the Release finished publishing."
+                            "No update is available right now. Please try again later."
                         } else {
-                            "No published APK release found for $repo with the saved token. Check repo name, token 'Contents: Read' permission, and GitHub Releases."
+                            "No update found with the saved access token. Please check token permissions."
                         }
                         _state.update { it.copy(status = UpdateStatus.Error(hint)) }
                     } else {
@@ -477,8 +477,8 @@ class AppUpdateManager(private val context: Context) {
         return try {
             val code = conn.responseCode
             if (code == 404) return null
-            if (code == 401) throw IllegalStateException("GitHub token invalid or expired (HTTP 401)")
-            if (code == 403 || code == 429) throw IllegalStateException("GitHub rate limit or access denied (HTTP $code)")
+            if (code == 401) throw IllegalStateException("Access token invalid or expired (HTTP 401)")
+            if (code == 403 || code == 429) throw IllegalStateException("Update server rate limit or access denied (HTTP $code)")
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
         } finally {
