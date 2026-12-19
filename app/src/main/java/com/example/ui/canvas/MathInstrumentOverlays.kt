@@ -6,11 +6,15 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -413,3 +417,60 @@ fun SpotlightOverlay(
         }
     }
 }
+
+/**
+ * Classic interactive smart board pull-down Screen Curtain / Reveal Shade.
+ * Teachers drag the bottom bar up/down to reveal notes or answers line by line.
+ */
+@Composable
+fun ScreenCurtainOverlay(
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val maxH = with(density) { maxHeight.toPx() }.coerceAtLeast(300f)
+        var curtainBottomPx by remember { mutableFloatStateOf((maxH * 0.45f).coerceIn(160f, maxH)) }
+        val curtainHeightDp = with(density) { curtainBottomPx.coerceIn(72f, maxH).toDp() }
+
+        // Opaque dark cover shade from top down to curtainBottomPx
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(curtainHeightDp)
+                .background(Color(0xF5111827)),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+                color = Color(0xFF0B63CE),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .pointerInput(maxH) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            curtainBottomPx = (curtainBottomPx + drag.y).coerceIn(72f, maxH)
+                        }
+                    },
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(vertical = 4.dp, horizontal = 16.dp),
+                ) {
+                    Text(
+                        text = "≡  Drag Curtain Shade to Reveal  ≡",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close curtain shade", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+

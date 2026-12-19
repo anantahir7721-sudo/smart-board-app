@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -36,13 +37,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -56,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.data.BoardBackground
 import com.example.data.GridPattern
+import com.example.data.MeasureUnit
 import com.example.data.ShapeKind
 import com.example.ui.theme.InkPresetColors
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -135,23 +140,46 @@ fun ColorStrokeDialog(
 @Composable
 fun ShapePickerDialog(
     selectedKind: ShapeKind,
+    selectedUnit: MeasureUnit,
+    showDimensions: Boolean,
     filled: Boolean,
     onSelectKind: (ShapeKind) -> Unit,
+    onSelectUnit: (MeasureUnit) -> Unit,
+    onToggleDimensions: () -> Unit,
     onToggleFilled: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var tabIndex by remember { mutableIntStateOf(if (selectedKind.is3D) 1 else 0) }
+    val filteredShapes = remember(tabIndex) {
+        if (tabIndex == 1) ShapeKind.entries.filter { it.is3D }
+        else ShapeKind.entries.filter { !it.is3D }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Shapes & Geometry") },
+        title = { Text("Shapes & 3D Geometry") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PrimaryTabRow(selectedTabIndex = tabIndex) {
+                    Tab(
+                        selected = tabIndex == 0,
+                        onClick = { tabIndex = 0 },
+                        text = { Text("2D Plane") },
+                    )
+                    Tab(
+                        selected = tabIndex == 1,
+                        onClick = { tabIndex = 1 },
+                        text = { Text("3D Solids") },
+                    )
+                }
+
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Fixed(2),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(224.dp),
+                    modifier = Modifier.height(212.dp),
                 ) {
-                    items(ShapeKind.entries) { kind ->
+                    items(filteredShapes) { kind ->
                         val active = kind == selectedKind
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -160,7 +188,7 @@ fun ShapePickerDialog(
                                 .height(48.dp)
                                 .clickable { onSelectKind(kind); onDismiss() },
                         ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
                                 Text(
                                     text = kind.label,
                                     style = MaterialTheme.typography.labelLarge,
@@ -170,6 +198,36 @@ fun ShapePickerDialog(
                             }
                         }
                     }
+                }
+
+                Text("Measurement Unit", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    MeasureUnit.entries.forEach { u ->
+                        FilterChip(
+                            selected = u == selectedUnit,
+                            onClick = { onSelectUnit(u) },
+                            label = { Text(u.symbol, fontFamily = JetBrainsMonoFamily) },
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = if (tabIndex == 1) "3D sizes always auto-label" else "Auto-show measurements",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Switch(
+                        checked = showDimensions || tabIndex == 1,
+                        onCheckedChange = { onToggleDimensions() },
+                        enabled = tabIndex == 0,
+                    )
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -336,10 +394,12 @@ fun TextInputDialog(
 fun ClassroomToolsDialog(
     timer: TimerState,
     spotlightEnabled: Boolean,
+    curtainEnabled: Boolean,
     splitBoardEnabled: Boolean,
     onSetTimerPreset: (Int) -> Unit,
     onToggleTimer: () -> Unit,
     onToggleSpotlight: () -> Unit,
+    onToggleCurtain: () -> Unit,
     onToggleSplitBoard: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -354,7 +414,12 @@ fun ClassroomToolsDialog(
             tonalElevation = 8.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text("Classroom Tools", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                     IconButton(onClick = onDismiss) {
@@ -402,10 +467,14 @@ fun ClassroomToolsDialog(
                     }
                 }
 
-                // Spotlight & Split Duel
+                // Spotlight, Curtain & Split Duel
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Presentation Spotlight", style = MaterialTheme.typography.bodyLarge)
                     Switch(checked = spotlightEnabled, onCheckedChange = { onToggleSpotlight(); onDismiss() })
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Screen Curtain / Reveal Shade", style = MaterialTheme.typography.bodyLarge)
+                    Switch(checked = curtainEnabled, onCheckedChange = { onToggleCurtain(); onDismiss() })
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Split Board (2-Student Mode)", style = MaterialTheme.typography.bodyLarge)

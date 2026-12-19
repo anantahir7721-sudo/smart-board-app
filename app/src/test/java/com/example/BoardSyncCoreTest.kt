@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.data.MeasureUnit
 import com.example.data.ShapeKind
 import com.example.data.StrokePoint
+import com.example.math.Geometry3DCalculator
 import com.example.math.MathEngine
 import com.example.math.ShapeRecognizer
 import com.example.science.PeriodicTableData
@@ -54,5 +56,41 @@ class BoardSyncCoreTest {
         val circle = ShapeRecognizer.recognize(circlePts, 0xFF0F766E, 5f)
         assertNotNull(circle)
         assertEquals(ShapeKind.CIRCLE, circle?.kind)
+    }
+
+    @Test
+    fun `3d geometry calculator computes cone cylinder and cube metrics in chosen units`() {
+        val coneCm = Geometry3DCalculator.buildShapeMetricsFromValues(ShapeKind.CONE, 3.0, 4.0, MeasureUnit.CM)
+        assertEquals("Cone", coneCm.title)
+        assertTrue(coneCm.primaryDimensions.contains("l=5cm"))
+        assertTrue(coneCm.volumeOrArea.contains("cm³"))
+        assertTrue(coneCm.surfaceOrPerimeter.contains("cm²"))
+
+        val cylM = Geometry3DCalculator.buildShapeMetricsFromValues(ShapeKind.CYLINDER, 2.0, 5.0, MeasureUnit.M)
+        assertTrue(cylM.volumeOrArea.contains("62.8"))
+        assertTrue(cylM.volumeOrArea.contains("m³"))
+
+        val cubeIn = Geometry3DCalculator.buildShapeMetricsFromValues(ShapeKind.CUBE, 3.0, 3.0, MeasureUnit.IN)
+        assertEquals("V = 27 in³", cubeIn.volumeOrArea)
+        assertEquals("SA = 54 in²", cubeIn.surfaceOrPerimeter)
+    }
+
+    @Test
+    fun `quadratic solver handles real repeated complex and linear cases`() {
+        val realTwo = Geometry3DCalculator.solveQuadratic(1.0, -5.0, 6.0)
+        assertEquals("2 real roots", realTwo.summary)
+        assertTrue(realTwo.rootsLine.contains("3") && realTwo.rootsLine.contains("2"))
+
+        val repeated = Geometry3DCalculator.solveQuadratic(1.0, 2.0, 1.0)
+        assertEquals("1 repeated real root", repeated.summary)
+        assertTrue(repeated.rootsLine.contains("-1"))
+
+        val complex = Geometry3DCalculator.solveQuadratic(1.0, 0.0, 4.0)
+        assertEquals("2 complex roots", complex.summary)
+        assertTrue(complex.rootsLine.contains("2i"))
+
+        val linear = Geometry3DCalculator.solveQuadratic(0.0, 2.0, -8.0)
+        assertEquals("Linear equation", linear.summary)
+        assertEquals("x = 4", linear.rootsLine)
     }
 }

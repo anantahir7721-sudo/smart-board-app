@@ -23,6 +23,7 @@ import com.example.data.ShapeElement
 import com.example.data.ShapeKind
 import com.example.data.StampElement
 import com.example.data.StrokeElement
+import com.example.math.Geometry3DCalculator
 import com.example.math.MathEngine
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -241,6 +242,114 @@ fun DrawScope.drawVectorStroke(
                 )
             }
         }
+        DrawingTool.FOUNTAIN -> {
+            // Velocity/pressure tapered fountain pen nib
+            for (i in 1 until pts.size) {
+                val p0 = pts[i - 1]
+                val p1 = pts[i]
+                val dx = p1.x - p0.x
+                val dy = p1.y - p0.y
+                val dist = sqrt(dx * dx + dy * dy)
+                val taper = (1.35f - (dist / 42f)).coerceIn(0.45f, 1.45f)
+                drawLine(
+                    color = baseColor,
+                    start = Offset(p0.x, p0.y),
+                    end = Offset(p1.x, p1.y),
+                    strokeWidth = (stroke.strokeWidth * taper * p1.p).coerceIn(1.5f, 44f),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        DrawingTool.NEON -> {
+            // Luminous outer glow halo + crisp white core
+            if (!ecoMode) {
+                drawPath(
+                    path = path,
+                    color = baseColor.copy(alpha = 0.24f),
+                    style = Stroke(
+                        width = stroke.strokeWidth * 3.1f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
+            drawPath(
+                path = path,
+                color = baseColor.copy(alpha = 0.65f),
+                style = Stroke(
+                    width = stroke.strokeWidth * 1.75f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+            drawPath(
+                path = path,
+                color = Color.White.copy(alpha = 0.94f),
+                style = Stroke(
+                    width = (stroke.strokeWidth * 0.58f).coerceAtLeast(1.8f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+        }
+        DrawingTool.RAINBOW -> {
+            for (i in 1 until pts.size) {
+                val p0 = pts[i - 1]
+                val p1 = pts[i]
+                val hue = ((i * 7f) % 360f)
+                val col = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.88f, 0.95f)))
+                drawLine(
+                    color = col,
+                    start = Offset(p0.x, p0.y),
+                    end = Offset(p1.x, p1.y),
+                    strokeWidth = stroke.strokeWidth * 1.15f,
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+        DrawingTool.DASHED -> {
+            drawPath(
+                path = path,
+                color = baseColor,
+                style = Stroke(
+                    width = stroke.strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(stroke.strokeWidth * 3.2f, stroke.strokeWidth * 2.2f)),
+                ),
+            )
+        }
+        DrawingTool.ARROW_PEN -> {
+            drawPath(
+                path = path,
+                color = baseColor,
+                style = Stroke(
+                    width = stroke.strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+            if (pts.size >= 2) {
+                val prev = pts[(pts.size - 4).coerceAtLeast(0)]
+                val tip = pts.last()
+                val angle = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
+                val headLen = (stroke.strokeWidth * 3.6f).coerceIn(14f, 36f)
+                drawLine(
+                    baseColor,
+                    Offset(tip.x, tip.y),
+                    Offset(tip.x - (headLen * cos(angle - 0.5)).toFloat(), tip.y - (headLen * sin(angle - 0.5)).toFloat()),
+                    stroke.strokeWidth,
+                    StrokeCap.Round,
+                )
+                drawLine(
+                    baseColor,
+                    Offset(tip.x, tip.y),
+                    Offset(tip.x - (headLen * cos(angle + 0.5)).toFloat(), tip.y - (headLen * sin(angle + 0.5)).toFloat()),
+                    stroke.strokeWidth,
+                    StrokeCap.Round,
+                )
+            }
+        }
         else -> {
             drawPath(
                 path = path,
@@ -255,7 +364,7 @@ fun DrawScope.drawVectorStroke(
     }
 }
 
-fun DrawScope.drawVectorShape(shape: ShapeElement) {
+fun DrawScope.drawVectorShape(shape: ShapeElement, isDarkBg: Boolean = false) {
     val color = Color(shape.color)
     val style = Stroke(
         width = shape.strokeWidth,
@@ -361,7 +470,235 @@ fun DrawScope.drawVectorShape(shape: ShapeElement) {
                 drawLine(color.copy(alpha = 0.6f), Offset(left - 6f, ty), Offset(left + 6f, ty), 2f)
             }
         }
+        ShapeKind.CONE -> drawCone3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.CYLINDER -> drawCylinder3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.SPHERE -> drawSphere3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.HEMISPHERE -> drawHemisphere3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.CUBE -> drawCube3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.CUBOID -> drawCuboid3D(left, top, w, h, color, shape.strokeWidth, shape.filled, shape.depthRatio)
+        ShapeKind.PYRAMID -> drawPyramid3D(left, top, w, h, color, shape.strokeWidth, shape.filled)
+        ShapeKind.PRISM -> drawPrism3D(left, top, w, h, color, shape.strokeWidth, shape.filled, shape.depthRatio)
     }
+
+    // Auto-calculated live dimensions + Volume / Area / Surface Area pill!
+    if ((shape.showDimensions || shape.kind.is3D) && w > 28f && h > 16f) {
+        val m = Geometry3DCalculator.calculateShapeMetrics(shape)
+        val badgeBg = if (isDarkBg) Color(0xD80F172A) else Color(0xECFFFFFF)
+        val badgeBorder = color.copy(alpha = 0.65f)
+        val primaryText = if (isDarkBg) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+        val accentText = if (isDarkBg) Color(0xFF7DD3FC) else color
+
+        val lines = buildList {
+            if (shape.kind.is3D) add("${m.title} • ${m.formulaHint}")
+            add(m.primaryDimensions)
+            if (m.volumeOrArea.isNotBlank()) {
+                val combo = listOf(m.volumeOrArea, m.surfaceOrPerimeter).filter { it.isNotBlank() }.joinToString("  |  ")
+                add(combo)
+            }
+        }
+        val boxW = (lines.maxOf { it.length } * 9.8f + 26f).coerceIn(150f, 440f)
+        val boxH = lines.size * 22f + 16f
+        val bx = cx - boxW / 2f
+        val by = bottom + 12f
+
+        drawRoundRect(badgeBg, Offset(bx, by), Size(boxW, boxH), CornerRadius(10f))
+        drawRoundRect(badgeBorder, Offset(bx, by), Size(boxW, boxH), CornerRadius(10f), style = Stroke(1.8f))
+        lines.forEachIndexed { idx, line ->
+            val ty = by + 22f + idx * 21f
+            drawStampText(
+                text = line,
+                x = cx,
+                y = ty,
+                color = if (idx == 0 && shape.kind.is3D) accentText else primaryText,
+                sizePx = if (idx == lines.lastIndex) 16.5f else 15.5f,
+                bold = idx == 0 || idx == lines.lastIndex,
+                center = true,
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawCone3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val rx = w / 2f
+    val ry = (w * 0.16f).coerceIn(10f, h * 0.24f)
+    val baseCy = t + h - ry
+    val apex = Offset(l + rx, t)
+    val body = Path().apply {
+        moveTo(apex.x, apex.y)
+        lineTo(l, baseCy)
+        lineTo(l + w, baseCy)
+        close()
+    }
+    if (filled) drawPath(body, color.copy(alpha = 0.14f))
+    drawOval(color.copy(alpha = 0.16f), Offset(l, baseCy - ry), Size(w, ry * 2f))
+    // Back arc dashed
+    drawArc(color.copy(alpha = 0.6f), 180f, 180f, false, Offset(l, baseCy - ry), Size(w, ry * 2f), style = Stroke(sw * 0.7f, pathEffect = dash))
+    // Front arc solid
+    drawArc(color, 0f, 180f, false, Offset(l, baseCy - ry), Size(w, ry * 2f), style = Stroke(sw, cap = StrokeCap.Round))
+    drawLine(color, apex, Offset(l, baseCy), sw, StrokeCap.Round)
+    drawLine(color, apex, Offset(l + w, baseCy), sw, StrokeCap.Round)
+    // Height (h) & Radius (r) internal guide lines
+    drawLine(color.copy(alpha = 0.75f), apex, Offset(apex.x, baseCy), 2f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.75f), Offset(apex.x, baseCy), Offset(l + w, baseCy), 2f, pathEffect = dash)
+    drawStampText("h", apex.x + 8f, (apex.y + baseCy) / 2f, color, 17f, bold = true)
+    drawStampText("r", apex.x + rx * 0.48f, baseCy - 8f, color, 17f, bold = true)
+}
+
+private fun DrawScope.drawCylinder3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val ry = (w * 0.15f).coerceIn(10f, h * 0.22f)
+    val topCy = t + ry
+    val botCy = t + h - ry
+    if (filled) drawRect(color.copy(alpha = 0.14f), Offset(l, topCy), Size(w, botCy - topCy))
+    drawOval(color.copy(alpha = 0.22f), Offset(l, topCy - ry), Size(w, ry * 2f))
+    drawOval(color, Offset(l, topCy - ry), Size(w, ry * 2f), style = Stroke(sw))
+    drawLine(color, Offset(l, topCy), Offset(l, botCy), sw, StrokeCap.Round)
+    drawLine(color, Offset(l + w, topCy), Offset(l + w, botCy), sw, StrokeCap.Round)
+    drawArc(color.copy(alpha = 0.6f), 180f, 180f, false, Offset(l, botCy - ry), Size(w, ry * 2f), style = Stroke(sw * 0.7f, pathEffect = dash))
+    drawArc(color, 0f, 180f, false, Offset(l, botCy - ry), Size(w, ry * 2f), style = Stroke(sw))
+    drawLine(color.copy(alpha = 0.75f), Offset(l + w / 2f, topCy), Offset(l + w, topCy), 2f, pathEffect = dash)
+    drawStampText("r", l + w * 0.72f, topCy - 6f, color, 16f, bold = true)
+    drawStampText("h", l + w + 8f, (topCy + botCy) / 2f, color, 16f, bold = true)
+}
+
+private fun DrawScope.drawSphere3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val d = min(w, h)
+    val cx = l + w / 2f
+    val cy = t + h / 2f
+    val r = d / 2f
+    if (filled) drawCircle(color.copy(alpha = 0.14f), r, Offset(cx, cy))
+    // Specular highlight dot
+    drawCircle(Color.White.copy(alpha = 0.28f), r * 0.26f, Offset(cx - r * 0.34f, cy - r * 0.34f))
+    drawCircle(color, r, Offset(cx, cy), style = Stroke(sw))
+    // Equator ellipse
+    val eqRy = r * 0.32f
+    drawArc(color.copy(alpha = 0.55f), 180f, 180f, false, Offset(cx - r, cy - eqRy), Size(d, eqRy * 2f), style = Stroke(sw * 0.65f, pathEffect = dash))
+    drawArc(color, 0f, 180f, false, Offset(cx - r, cy - eqRy), Size(d, eqRy * 2f), style = Stroke(sw * 0.75f))
+    drawLine(color.copy(alpha = 0.75f), Offset(cx, cy), Offset(cx + r, cy), 2f, pathEffect = dash)
+    drawCircle(color, 4f, Offset(cx, cy))
+    drawStampText("r", cx + r * 0.45f, cy - 8f, color, 16f, bold = true)
+}
+
+private fun DrawScope.drawHemisphere3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val rx = w / 2f
+    val r = min(rx, h)
+    val cx = l + w / 2f
+    val cy = t + h - r * 0.22f
+    val ry = r * 0.28f
+    if (filled) drawArc(color.copy(alpha = 0.15f), 180f, 180f, true, Offset(cx - r, cy - r), Size(r * 2f, r * 2f))
+    drawArc(color, 180f, 180f, false, Offset(cx - r, cy - r), Size(r * 2f, r * 2f), style = Stroke(sw, cap = StrokeCap.Round))
+    drawArc(color.copy(alpha = 0.6f), 180f, 180f, false, Offset(cx - r, cy - ry), Size(r * 2f, ry * 2f), style = Stroke(sw * 0.7f, pathEffect = dash))
+    drawArc(color, 0f, 180f, false, Offset(cx - r, cy - ry), Size(r * 2f, ry * 2f), style = Stroke(sw))
+    drawLine(color.copy(alpha = 0.75f), Offset(cx, cy), Offset(cx + r, cy), 2f, pathEffect = dash)
+    drawStampText("r", cx + r * 0.45f, cy - 8f, color, 16f, bold = true)
+}
+
+private fun DrawScope.drawCube3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val side = min(w, h) * 0.72f
+    val off = side * 0.34f
+    val fl = l + (w - side - off) / 2f
+    val ft = t + (h - side - off) / 2f + off
+    drawBox3DInternal(fl, ft, side, side, off, -off, color, sw, filled, labelSide = "a")
+}
+
+private fun DrawScope.drawCuboid3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean, depthRatio: Float) {
+    val offX = w * 0.24f * depthRatio.coerceIn(0.6f, 1.3f)
+    val offY = -min(w, h) * 0.22f
+    val fw = w - offX
+    val fh = h + offY
+    drawBox3DInternal(l, t - offY, fw, fh, offX, offY, color, sw, filled, labelSide = "l")
+}
+
+private fun DrawScope.drawBox3DInternal(
+    fl: Float, ft: Float, fw: Float, fh: Float, dx: Float, dy: Float,
+    color: Color, sw: Float, filled: Boolean, labelSide: String,
+) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val fTL = Offset(fl, ft)
+    val fTR = Offset(fl + fw, ft)
+    val fBR = Offset(fl + fw, ft + fh)
+    val fBL = Offset(fl, ft + fh)
+    val bTL = Offset(fl + dx, ft + dy)
+    val bTR = Offset(fl + fw + dx, ft + dy)
+    val bBR = Offset(fl + fw + dx, ft + fh + dy)
+    val bBL = Offset(fl + dx, ft + fh + dy)
+
+    if (filled) {
+        drawRect(color.copy(alpha = 0.14f), fTL, Size(fw, fh))
+        val topFace = Path().apply { moveTo(fTL.x, fTL.y); lineTo(bTL.x, bTL.y); lineTo(bTR.x, bTR.y); lineTo(fTR.x, fTR.y); close() }
+        drawPath(topFace, color.copy(alpha = 0.22f))
+        val sideFace = Path().apply { moveTo(fTR.x, fTR.y); lineTo(bTR.x, bTR.y); lineTo(bBR.x, bBR.y); lineTo(fBR.x, fBR.y); close() }
+        drawPath(sideFace, color.copy(alpha = 0.1f))
+    }
+    // Hidden back edges dashed
+    drawLine(color.copy(alpha = 0.5f), fBL, bBL, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), bBL, bTL, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), bBL, bBR, sw * 0.65f, pathEffect = dash)
+    // Visible front + top + right edges
+    drawRect(color, fTL, Size(fw, fh), style = Stroke(sw, join = StrokeJoin.Round))
+    drawLine(color, fTL, bTL, sw, StrokeCap.Round)
+    drawLine(color, fTR, bTR, sw, StrokeCap.Round)
+    drawLine(color, fBR, bBR, sw, StrokeCap.Round)
+    drawLine(color, bTL, bTR, sw, StrokeCap.Round)
+    drawLine(color, bTR, bBR, sw, StrokeCap.Round)
+    drawStampText(labelSide, fl + fw / 2f, ft + fh - 8f, color, 16f, bold = true, center = true)
+}
+
+private fun DrawScope.drawPyramid3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val apex = Offset(l + w / 2f, t)
+    val fBL = Offset(l + w * 0.08f, t + h * 0.92f)
+    val fBR = Offset(l + w * 0.78f, t + h * 0.92f)
+    val bBR = Offset(l + w * 0.96f, t + h * 0.72f)
+    val bBL = Offset(l + w * 0.26f, t + h * 0.72f)
+    val centerBase = Offset((fBL.x + bBR.x) / 2f, (fBL.y + bBR.y) / 2f)
+    if (filled) {
+        val leftFace = Path().apply { moveTo(apex.x, apex.y); lineTo(fBL.x, fBL.y); lineTo(fBR.x, fBR.y); close() }
+        drawPath(leftFace, color.copy(alpha = 0.16f))
+        val rightFace = Path().apply { moveTo(apex.x, apex.y); lineTo(fBR.x, fBR.y); lineTo(bBR.x, bBR.y); close() }
+        drawPath(rightFace, color.copy(alpha = 0.09f))
+    }
+    // Hidden back edges
+    drawLine(color.copy(alpha = 0.5f), fBL, bBL, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), bBL, bBR, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), apex, bBL, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.75f), apex, centerBase, 2f, pathEffect = dash)
+    // Visible edges
+    drawLine(color, fBL, fBR, sw, StrokeCap.Round)
+    drawLine(color, fBR, bBR, sw, StrokeCap.Round)
+    drawLine(color, apex, fBL, sw, StrokeCap.Round)
+    drawLine(color, apex, fBR, sw, StrokeCap.Round)
+    drawLine(color, apex, bBR, sw, StrokeCap.Round)
+    drawStampText("h", apex.x + 6f, (apex.y + centerBase.y) / 2f, color, 16f, bold = true)
+}
+
+private fun DrawScope.drawPrism3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean, depthRatio: Float) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val dx = w * 0.28f * depthRatio.coerceIn(0.6f, 1.3f)
+    val dy = -h * 0.22f
+    val fTop = Offset(l + (w - dx) * 0.5f, t - dy)
+    val fBL = Offset(l, t + h)
+    val fBR = Offset(l + (w - dx), t + h)
+    val bTop = Offset(fTop.x + dx, fTop.y + dy)
+    val bBL = Offset(fBL.x + dx, fBL.y + dy)
+    val bBR = Offset(fBR.x + dx, fBR.y + dy)
+
+    if (filled) {
+        val frontTri = Path().apply { moveTo(fTop.x, fTop.y); lineTo(fBL.x, fBL.y); lineTo(fBR.x, fBR.y); close() }
+        drawPath(frontTri, color.copy(alpha = 0.16f))
+    }
+    drawLine(color.copy(alpha = 0.5f), fBL, bBL, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), bBL, bTop, sw * 0.65f, pathEffect = dash)
+    drawLine(color.copy(alpha = 0.5f), bBL, bBR, sw * 0.65f, pathEffect = dash)
+    drawLine(color, fTop, fBL, sw, StrokeCap.Round)
+    drawLine(color, fBL, fBR, sw, StrokeCap.Round)
+    drawLine(color, fBR, fTop, sw, StrokeCap.Round)
+    drawLine(color, fTop, bTop, sw, StrokeCap.Round)
+    drawLine(color, fBR, bBR, sw, StrokeCap.Round)
+    drawLine(color, bTop, bBR, sw, StrokeCap.Round)
 }
 
 private fun DrawScope.drawArrow(

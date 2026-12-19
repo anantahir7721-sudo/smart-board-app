@@ -48,11 +48,16 @@ import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Create
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Highlight
+import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.OpenWith
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Science
@@ -60,6 +65,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -105,6 +111,7 @@ import com.example.ui.canvas.CompassOverlay
 import com.example.ui.canvas.ExportHelper
 import com.example.ui.canvas.ProtractorOverlay
 import com.example.ui.canvas.RulerOverlay
+import com.example.ui.canvas.ScreenCurtainOverlay
 import com.example.ui.canvas.SetSquareOverlay
 import com.example.ui.canvas.SpotlightOverlay
 import com.example.ui.canvas.drawBoardBackground
@@ -116,6 +123,7 @@ import com.example.ui.components.BoardBackgroundDialog
 import com.example.ui.components.ClassroomToolsDialog
 import com.example.ui.components.ColorStrokeDialog
 import com.example.ui.components.MathScienceToolkitDialog
+import com.example.ui.components.SearchPenDialog
 import com.example.ui.components.ShapePickerDialog
 import com.example.ui.components.StickyNoteEditorDialog
 import com.example.ui.components.TextInputDialog
@@ -154,6 +162,7 @@ fun CanvasWorkspaceScreen(
     var showTextDialog by remember { mutableStateOf(false) }
     var showMathLab by remember { mutableStateOf(false) }
     var showClassroomDialog by remember { mutableStateOf(false) }
+    var showSearchPenDialog by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -180,7 +189,18 @@ fun CanvasWorkspaceScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(uiState.selectedTool, uiState.inkColor, uiState.strokeWidth, uiState.selectedShapeKind, uiState.shapeFilled, uiState.splitBoardEnabled, panOffset, zoom) {
+                .pointerInput(
+                    uiState.selectedTool,
+                    uiState.inkColor,
+                    uiState.strokeWidth,
+                    uiState.selectedShapeKind,
+                    uiState.selectedUnit,
+                    uiState.showShapeDimensions,
+                    uiState.shapeFilled,
+                    uiState.splitBoardEnabled,
+                    panOffset,
+                    zoom,
+                ) {
                     if (uiState.selectedTool == DrawingTool.HAND_PAN) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
                             val newZoom = (zoom * gestureZoom).coerceIn(0.45f, 3.2f)
@@ -193,9 +213,14 @@ fun CanvasWorkspaceScreen(
                                 val world = toWorld(screenPos)
                                 when (uiState.selectedTool) {
                                     DrawingTool.PEN,
+                                    DrawingTool.FOUNTAIN,
                                     DrawingTool.CALLIGRAPHY,
                                     DrawingTool.HIGHLIGHTER,
                                     DrawingTool.CHALK,
+                                    DrawingTool.NEON,
+                                    DrawingTool.RAINBOW,
+                                    DrawingTool.DASHED,
+                                    DrawingTool.ARROW_PEN,
                                     DrawingTool.MAGIC_SHAPE -> {
                                         val isRightSplit = uiState.splitBoardEnabled && screenPos.x > size.width / 2f
                                         activeStrokeColor = if (isRightSplit) uiState.splitSecondColor else uiState.inkColor
@@ -212,6 +237,8 @@ fun CanvasWorkspaceScreen(
                                             color = uiState.inkColor,
                                             strokeWidth = uiState.strokeWidth,
                                             filled = uiState.shapeFilled,
+                                            showDimensions = uiState.showShapeDimensions || uiState.selectedShapeKind.is3D,
+                                            unit = uiState.selectedUnit,
                                         )
                                     }
                                     DrawingTool.LASER -> viewModel.appendLaserPoint(world.x, world.y)
@@ -228,9 +255,14 @@ fun CanvasWorkspaceScreen(
                                 val world = toWorld(change.position)
                                 when (uiState.selectedTool) {
                                     DrawingTool.PEN,
+                                    DrawingTool.FOUNTAIN,
                                     DrawingTool.CALLIGRAPHY,
                                     DrawingTool.HIGHLIGHTER,
                                     DrawingTool.CHALK,
+                                    DrawingTool.NEON,
+                                    DrawingTool.RAINBOW,
+                                    DrawingTool.DASHED,
+                                    DrawingTool.ARROW_PEN,
                                     DrawingTool.MAGIC_SHAPE -> {
                                         activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
                                     }
@@ -250,9 +282,14 @@ fun CanvasWorkspaceScreen(
                             onDragEnd = {
                                 when (uiState.selectedTool) {
                                     DrawingTool.PEN,
+                                    DrawingTool.FOUNTAIN,
                                     DrawingTool.CALLIGRAPHY,
                                     DrawingTool.HIGHLIGHTER,
                                     DrawingTool.CHALK,
+                                    DrawingTool.NEON,
+                                    DrawingTool.RAINBOW,
+                                    DrawingTool.DASHED,
+                                    DrawingTool.ARROW_PEN,
                                     DrawingTool.MAGIC_SHAPE -> {
                                         if (activeStrokePoints.isNotEmpty()) {
                                             viewModel.commitStroke(
@@ -305,8 +342,8 @@ fun CanvasWorkspaceScreen(
                         )
                     }
                     // Vector shapes
-                    page.shapes.forEach { shape -> drawVectorShape(shape) }
-                    previewShape?.let { drawVectorShape(it) }
+                    page.shapes.forEach { shape -> drawVectorShape(shape, isDarkBg = page.background.isDark) }
+                    previewShape?.let { drawVectorShape(it, isDarkBg = page.background.isDark) }
 
                     // Fading laser trail
                     drawLaserTrail(uiState.laserPoints, laserNowMs)
@@ -469,6 +506,9 @@ fun CanvasWorkspaceScreen(
                 onMove = { x, y -> viewModel.updateSpotlightPos(x, y) },
                 onClose = { viewModel.toggleSpotlight() },
             )
+        }
+        if (uiState.curtainEnabled) {
+            ScreenCurtainOverlay(onClose = { viewModel.toggleCurtain() })
         }
 
         // Split board student badges
@@ -660,6 +700,9 @@ fun CanvasWorkspaceScreen(
                 DockToolButton("Pen", Icons.Rounded.Edit, uiState.selectedTool == DrawingTool.PEN) {
                     viewModel.selectTool(DrawingTool.PEN)
                 }
+                DockToolButton("Fountain", Icons.Rounded.Create, uiState.selectedTool == DrawingTool.FOUNTAIN) {
+                    viewModel.selectTool(DrawingTool.FOUNTAIN)
+                }
                 DockToolButton("Brush", Icons.Rounded.Brush, uiState.selectedTool == DrawingTool.CALLIGRAPHY) {
                     viewModel.selectTool(DrawingTool.CALLIGRAPHY)
                 }
@@ -669,8 +712,23 @@ fun CanvasWorkspaceScreen(
                 DockToolButton("Chalk", Icons.Rounded.AutoFixHigh, uiState.selectedTool == DrawingTool.CHALK) {
                     viewModel.selectTool(DrawingTool.CHALK)
                 }
+                DockToolButton("Neon", Icons.Rounded.ElectricBolt, uiState.selectedTool == DrawingTool.NEON) {
+                    viewModel.selectTool(DrawingTool.NEON)
+                }
+                DockToolButton("Rainbow", Icons.Rounded.Palette, uiState.selectedTool == DrawingTool.RAINBOW) {
+                    viewModel.selectTool(DrawingTool.RAINBOW)
+                }
+                DockToolButton("Dashed", Icons.Rounded.HorizontalRule, uiState.selectedTool == DrawingTool.DASHED) {
+                    viewModel.selectTool(DrawingTool.DASHED)
+                }
+                DockToolButton("Arrow", Icons.Rounded.TrendingUp, uiState.selectedTool == DrawingTool.ARROW_PEN) {
+                    viewModel.selectTool(DrawingTool.ARROW_PEN)
+                }
                 DockToolButton("Magic", Icons.Rounded.AutoGraph, uiState.selectedTool == DrawingTool.MAGIC_SHAPE) {
                     viewModel.selectTool(DrawingTool.MAGIC_SHAPE)
+                }
+                DockToolButton("Search", Icons.Rounded.ImageSearch, showSearchPenDialog, accent = true) {
+                    showSearchPenDialog = true
                 }
                 DockToolButton("Eraser", Icons.Rounded.CleaningServices, uiState.selectedTool == DrawingTool.ERASER) {
                     viewModel.selectTool(DrawingTool.ERASER)
@@ -719,10 +777,20 @@ fun CanvasWorkspaceScreen(
     if (showShapeDialog) {
         ShapePickerDialog(
             selectedKind = uiState.selectedShapeKind,
+            selectedUnit = uiState.selectedUnit,
+            showDimensions = uiState.showShapeDimensions,
             filled = uiState.shapeFilled,
             onSelectKind = { viewModel.selectShapeKind(it) },
+            onSelectUnit = { viewModel.setMeasureUnit(it) },
+            onToggleDimensions = { viewModel.toggleShowShapeDimensions() },
             onToggleFilled = { viewModel.toggleShapeFilled() },
             onDismiss = { showShapeDialog = false },
+        )
+    }
+    if (showSearchPenDialog) {
+        SearchPenDialog(
+            onSelectImage = { result -> viewModel.insertSearchedImage(result) },
+            onDismiss = { showSearchPenDialog = false },
         )
     }
     if (showBgDialog) {
@@ -749,6 +817,9 @@ fun CanvasWorkspaceScreen(
     if (showMathLab) {
         MathScienceToolkitDialog(
             currentInkColor = uiState.inkColor,
+            selectedUnit = uiState.selectedUnit,
+            onSelectUnit = { viewModel.setMeasureUnit(it) },
+            onInsertShape = { viewModel.addShape(it) },
             onInsertStamp = { viewModel.addStamp(it) },
             onInsertFormulaText = { viewModel.addTextElement(it, fontSize = 30f) },
             onToggleRuler = { viewModel.toggleRuler() },
@@ -762,10 +833,12 @@ fun CanvasWorkspaceScreen(
         ClassroomToolsDialog(
             timer = uiState.timer,
             spotlightEnabled = uiState.spotlightEnabled,
+            curtainEnabled = uiState.curtainEnabled,
             splitBoardEnabled = uiState.splitBoardEnabled,
             onSetTimerPreset = { viewModel.setTimerPreset(it) },
             onToggleTimer = { viewModel.toggleTimer() },
             onToggleSpotlight = { viewModel.toggleSpotlight() },
+            onToggleCurtain = { viewModel.toggleCurtain() },
             onToggleSplitBoard = { viewModel.toggleSplitBoard() },
             onDismiss = { showClassroomDialog = false },
         )

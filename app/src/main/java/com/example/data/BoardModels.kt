@@ -14,10 +14,16 @@ enum class AppScreen {
 
 enum class DrawingTool(val label: String) {
     PEN("Pen"),
+    FOUNTAIN("Fountain"),
     CALLIGRAPHY("Brush"),
     HIGHLIGHTER("Marker"),
     CHALK("Chalk"),
+    NEON("Neon"),
+    RAINBOW("Rainbow"),
+    DASHED("Dashed"),
+    ARROW_PEN("Arrow"),
     MAGIC_SHAPE("Magic"),
+    SEARCH_PEN("Search"),
     LASER("Laser"),
     ERASER("Eraser"),
     SELECT("Select"),
@@ -27,7 +33,15 @@ enum class DrawingTool(val label: String) {
     STICKY("Note"),
 }
 
-enum class ShapeKind(val label: String) {
+enum class MeasureUnit(val symbol: String, val label: String, val unitsPer100Px: Double) {
+    MM("mm", "Millimeters", 10.0),
+    CM("cm", "Centimeters", 1.0),
+    M("m", "Meters", 0.1),
+    IN("in", "Inches", 0.3937),
+    FT("ft", "Feet", 0.0328),
+}
+
+enum class ShapeKind(val label: String, val is3D: Boolean = false) {
     LINE("Line"),
     ARROW("Arrow"),
     DOUBLE_ARROW("2-Way"),
@@ -40,6 +54,15 @@ enum class ShapeKind(val label: String) {
     AXES("Axes"),
     STAR("Star"),
     DIAMOND("Diamond"),
+    // 3D-in-2D geometric solids with auto-calculated dimensions, volume & surface area
+    CONE("Cone", is3D = true),
+    CYLINDER("Cylinder", is3D = true),
+    SPHERE("Sphere", is3D = true),
+    HEMISPHERE("Hemisphere", is3D = true),
+    CUBE("Cube", is3D = true),
+    CUBOID("Cuboid", is3D = true),
+    PYRAMID("Pyramid", is3D = true),
+    PRISM("Tri Prism", is3D = true),
 }
 
 enum class EraserMode(val label: String) {
@@ -102,6 +125,9 @@ data class ShapeElement(
     val color: Long = 0xFF0B63CE,
     val strokeWidth: Float = 5f,
     val filled: Boolean = false,
+    val showDimensions: Boolean = false,
+    val unit: MeasureUnit = MeasureUnit.CM,
+    val depthRatio: Float = 0.45f,
 )
 
 data class StickyNoteElement(
@@ -277,11 +303,16 @@ object PageSerializer {
         put("c", s.color)
         put("w", round1(s.strokeWidth))
         put("f", s.filled)
+        put("sd", s.showDimensions)
+        put("u", s.unit.name)
+        put("dr", round1(s.depthRatio))
     }
 
     fun shapeFromJson(o: JSONObject): ShapeElement {
         val kind = runCatching { ShapeKind.valueOf(o.optString("k", "RECT")) }
             .getOrDefault(ShapeKind.RECT)
+        val unit = runCatching { MeasureUnit.valueOf(o.optString("u", "CM")) }
+            .getOrDefault(MeasureUnit.CM)
         return ShapeElement(
             id = o.optString("id", UUID.randomUUID().toString()),
             kind = kind,
@@ -292,6 +323,9 @@ object PageSerializer {
             color = o.optLong("c", 0xFF0B63CE),
             strokeWidth = o.optDouble("w", 5.0).toFloat(),
             filled = o.optBoolean("f", false),
+            showDimensions = o.optBoolean("sd", kind.is3D),
+            unit = unit,
+            depthRatio = o.optDouble("dr", 0.45).toFloat(),
         )
     }
 

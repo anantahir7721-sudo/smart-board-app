@@ -16,6 +16,7 @@ import com.example.data.EraserMode
 import com.example.data.GridPattern
 import com.example.data.ImageElement
 import com.example.data.LaserPoint
+import com.example.data.MeasureUnit
 import com.example.data.ShapeElement
 import com.example.data.ShapeKind
 import com.example.data.StampElement
@@ -24,6 +25,8 @@ import com.example.data.StrokeElement
 import com.example.data.StrokePoint
 import com.example.data.TextElement
 import com.example.math.ShapeRecognizer
+import com.example.network.SearchImageResult
+import com.example.network.SearchPenService
 import com.example.network.SyncEvent
 import com.example.network.WifiSyncEngine
 import com.example.network.WifiSyncRole
@@ -65,6 +68,8 @@ data class CanvasUiState(
     val activePageIndex: Int = 0,
     val selectedTool: DrawingTool = DrawingTool.PEN,
     val selectedShapeKind: ShapeKind = ShapeKind.RECT,
+    val selectedUnit: MeasureUnit = MeasureUnit.CM,
+    val showShapeDimensions: Boolean = true,
     val shapeFilled: Boolean = false,
     val eraserMode: EraserMode = EraserMode.STROKE,
     val inkColor: Long = 0xFF0B63CE,
@@ -76,6 +81,7 @@ data class CanvasUiState(
     val showProtractor: Boolean = false,
     val showCompass: Boolean = false,
     val showSetSquare: Boolean = false,
+    val curtainEnabled: Boolean = false,
     val spotlightEnabled: Boolean = false,
     val spotlightX: Float = 420f,
     val spotlightY: Float = 320f,
@@ -372,7 +378,21 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectShapeKind(kind: ShapeKind) {
-        _uiState.update { it.copy(selectedShapeKind = kind, selectedTool = DrawingTool.SHAPE) }
+        _uiState.update {
+            it.copy(
+                selectedShapeKind = kind,
+                selectedTool = DrawingTool.SHAPE,
+                showShapeDimensions = if (kind.is3D) true else it.showShapeDimensions,
+            )
+        }
+    }
+
+    fun setMeasureUnit(unit: MeasureUnit) {
+        _uiState.update { it.copy(selectedUnit = unit) }
+    }
+
+    fun toggleShowShapeDimensions() {
+        _uiState.update { it.copy(showShapeDimensions = !it.showShapeDimensions) }
     }
 
     fun toggleShapeFilled() {
@@ -500,6 +520,29 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
             withContext(Dispatchers.Main) {
                 applyPageMutation(idx, broadcast = true) { it.copy(images = it.images + el) }
                 showToast("Image placed on board")
+            }
+            if (pushToWifi && wifiEngine.state.value.role != WifiSyncRole.IDLE) {
+                ExportHelper.loadCompactJpegBytesForSync(path)?.let { bytes ->
+                    wifiEngine.sendImageBytes(idx, bytes, dims.first, dims.second)
+                }
+            }
+        }
+    }
+
+    fun insertSearchedImage(result: SearchImageResult, pushToWifi: Boolean = true) {
+        showToast("Downloading \"${result.title.take(24)}\"...")
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = SearchPenService.downloadImageToCache(getApplication(), result.imageUrl)
+            if (res == null) {
+                showToast("Could not download image")
+                return@launch
+            }
+            val (path, dims) = res
+            val idx = _uiState.value.activePageIndex
+            val el = ImageElement(localPath = path, x = 150f, y = 150f, width = dims.first, height = dims.second)
+            withContext(Dispatchers.Main) {
+                applyPageMutation(idx, broadcast = true) { it.copy(images = it.images + el) }
+                showToast("Added \"${result.title.take(24)}\"")
             }
             if (pushToWifi && wifiEngine.state.value.role != WifiSyncRole.IDLE) {
                 ExportHelper.loadCompactJpegBytesForSync(path)?.let { bytes ->
@@ -662,6 +705,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleProtractor() = _uiState.update { it.copy(showProtractor = !it.showProtractor) }
     fun toggleCompass() = _uiState.update { it.copy(showCompass = !it.showCompass) }
     fun toggleSetSquare() = _uiState.update { it.copy(showSetSquare = !it.showSetSquare) }
+    fun toggleCurtain() = _uiState.update { it.copy(curtainEnabled = !it.curtainEnabled) }
     fun toggleSpotlight(broadcast: Boolean = true) {
         val next = !_uiState.value.spotlightEnabled
         _uiState.update { it.copy(spotlightEnabled = next) }
