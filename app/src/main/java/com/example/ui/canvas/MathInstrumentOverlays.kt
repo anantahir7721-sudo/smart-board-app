@@ -411,8 +411,10 @@ fun SpotlightOverlay(
             .pointerInput(Unit) {
                 detectDragGestures { change, drag ->
                     change.consume()
-                    spotX = (spotX + drag.x).coerceIn(40f, size.width - 40f)
-                    spotY = (spotY + drag.y).coerceIn(40f, size.height - 40f)
+                    val maxX = (size.width - 40f).coerceAtLeast(40f)
+                    val maxY = (size.height - 40f).coerceAtLeast(40f)
+                    spotX = (spotX + drag.x).coerceIn(40f, maxX)
+                    spotY = (spotY + drag.y).coerceIn(40f, maxY)
                     onMove(spotX, spotY)
                 }
             },

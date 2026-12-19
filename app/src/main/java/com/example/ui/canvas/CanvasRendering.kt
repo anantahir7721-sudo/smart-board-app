@@ -519,9 +519,11 @@ fun DrawScope.drawVectorShape(shape: ShapeElement, isDarkBg: Boolean = false) {
 }
 
 private fun DrawScope.drawCone3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    if (w < 2f || h < 2f) return
     val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
     val rx = w / 2f
-    val ry = (w * 0.16f).coerceIn(10f, h * 0.24f)
+    val maxRy = h * 0.24f
+    val ry = (w * 0.16f).coerceAtMost(maxRy).coerceAtLeast(min(10f, maxRy))
     val baseCy = t + h - ry
     val apex = Offset(l + rx, t)
     val body = Path().apply {
@@ -546,8 +548,10 @@ private fun DrawScope.drawCone3D(l: Float, t: Float, w: Float, h: Float, color: 
 }
 
 private fun DrawScope.drawCylinder3D(l: Float, t: Float, w: Float, h: Float, color: Color, sw: Float, filled: Boolean) {
+    if (w < 2f || h < 2f) return
     val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
-    val ry = (w * 0.15f).coerceIn(10f, h * 0.22f)
+    val maxRy = h * 0.22f
+    val ry = (w * 0.15f).coerceAtMost(maxRy).coerceAtLeast(min(10f, maxRy))
     val topCy = t + ry
     val botCy = t + h - ry
     if (filled) drawRect(color.copy(alpha = 0.14f), Offset(l, topCy), Size(w, botCy - topCy))

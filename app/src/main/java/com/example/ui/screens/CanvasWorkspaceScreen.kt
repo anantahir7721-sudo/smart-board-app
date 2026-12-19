@@ -33,6 +33,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
@@ -40,38 +46,20 @@ import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AddPhotoAlternate
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.AutoGraph
-import androidx.compose.material.icons.rounded.BorderColor
-import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Create
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.ElectricBolt
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.GridOn
-import androidx.compose.material.icons.rounded.Highlight
-import androidx.compose.material.icons.rounded.HorizontalRule
-import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.OpenWith
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PanTool
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.StickyNote2
-import androidx.compose.material.icons.rounded.TextFields
-import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.ZoomIn
 import android.view.MotionEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.pointerInteropFilter
-import androidx.compose.material.icons.rounded.Functions
-import androidx.compose.material.icons.rounded.TableChart
-import androidx.compose.material.icons.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -135,19 +123,25 @@ import com.example.ui.canvas.drawVectorShape
 import com.example.ui.canvas.drawVectorStroke
 import com.example.ui.components.BoardBackgroundDialog
 import com.example.ui.components.ClassroomToolsDialog
-import com.example.ui.components.ColorStrokeDialog
+import com.example.ui.components.CompactColorPopup
+import com.example.ui.components.CompactEraserPopup
+import com.example.ui.components.CompactPenPopup
+import com.example.ui.components.CompactShapesPopup
+import com.example.ui.components.CompactToolsPopup
 import com.example.ui.components.CreateTableDialog
 import com.example.ui.components.Dice3DDialog
+import com.example.ui.components.DockPopupType
 import com.example.ui.components.FloatingTimerStopwatchOverlay
 import com.example.ui.components.InteractiveTableView
 import com.example.ui.components.MathScienceToolkitDialog
 import com.example.ui.components.NameSpinnerDialog
 import com.example.ui.components.ScoreboardOverlay
 import com.example.ui.components.SearchPenDialog
-import com.example.ui.components.ShapePickerDialog
 import com.example.ui.components.StickyNoteEditorDialog
 import com.example.ui.components.TextInputDialog
 import com.example.ui.components.WifiStatusPill
+import com.example.ui.components.isPenTool
+import com.example.ui.components.penToolIcon
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.viewmodel.CanvasUiState
 import com.example.viewmodel.BoardSyncViewModel
@@ -188,8 +182,9 @@ fun CanvasWorkspaceScreen(
     var isPalmErasing by remember { mutableStateOf(false) }
     var palmIndicatorPos by remember { mutableStateOf<Offset?>(null) }
 
-    var showColorDialog by remember { mutableStateOf(false) }
-    var showShapeDialog by remember { mutableStateOf(false) }
+    var activePopup by remember { mutableStateOf(DockPopupType.NONE) }
+    BackHandler(enabled = activePopup != DockPopupType.NONE) { activePopup = DockPopupType.NONE }
+
     var showBgDialog by remember { mutableStateOf(false) }
     var showStickyDialog by remember { mutableStateOf(false) }
     var showTextDialog by remember { mutableStateOf(false) }
@@ -817,13 +812,6 @@ fun CanvasWorkspaceScreen(
                     maxLines = 1,
                     modifier = Modifier.padding(end = 6.dp),
                 )
-                // Undo / Redo
-                IconButton(onClick = { viewModel.undo() }, enabled = uiState.canUndo) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                }
-                IconButton(onClick = { viewModel.redo() }, enabled = uiState.canRedo) {
-                    Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
-                }
                 // Zoom indicator / reset
                 Surface(
                     shape = CircleShape,
@@ -888,13 +876,134 @@ fun CanvasWorkspaceScreen(
                 }) {
                     Icon(Icons.Rounded.Share, contentDescription = "Export & share PNG")
                 }
-                IconButton(onClick = { showClearConfirm = true }) {
-                    Icon(Icons.Rounded.CleaningServices, contentDescription = "Clear page", tint = MaterialTheme.colorScheme.error)
-                }
             }
         }
 
-        // 7. Floating Bottom Instrument Dock
+        // Dismiss scrim when any compact dock popup is open
+        if (activePopup != DockPopupType.NONE) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { activePopup = DockPopupType.NONE },
+            )
+        }
+
+        // Compact anchored popup directly above bottom dock
+        AnimatedVisibility(
+            visible = activePopup != DockPopupType.NONE,
+            enter = fadeIn() + slideInVertically { it / 4 },
+            exit = fadeOut() + slideOutVertically { it / 4 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 86.dp),
+        ) {
+            when (activePopup) {
+                DockPopupType.COLOR -> CompactColorPopup(
+                    selectedColor = uiState.inkColor,
+                    strokeWidth = uiState.strokeWidth,
+                    onColorSelected = { viewModel.setInkColor(it) },
+                    onStrokeWidthChanged = { viewModel.setStrokeWidth(it) },
+                )
+                DockPopupType.PEN -> CompactPenPopup(
+                    selectedTool = uiState.selectedTool,
+                    selectedColor = uiState.inkColor,
+                    strokeWidth = uiState.strokeWidth,
+                    onSelectPen = {
+                        viewModel.selectTool(it)
+                        activePopup = DockPopupType.NONE
+                    },
+                    onOpenSearchPen = {
+                        activePopup = DockPopupType.NONE
+                        showSearchPenDialog = true
+                    },
+                    onColorSelected = { viewModel.setInkColor(it) },
+                    onStrokeWidthChanged = { viewModel.setStrokeWidth(it) },
+                )
+                DockPopupType.ERASER -> CompactEraserPopup(
+                    eraserActive = uiState.selectedTool == DrawingTool.ERASER,
+                    palmEraseEnabled = uiState.palmEraseEnabled,
+                    palmSensitivity = uiState.palmSensitivity,
+                    onSelectEraser = {
+                        viewModel.selectTool(DrawingTool.ERASER)
+                        activePopup = DockPopupType.NONE
+                    },
+                    onTogglePalmErase = { viewModel.togglePalmErase() },
+                    onSelectPalmSensitivity = { viewModel.setPalmSensitivity(it) },
+                    onClearAll = {
+                        activePopup = DockPopupType.NONE
+                        showClearConfirm = true
+                    },
+                )
+                DockPopupType.SHAPES -> CompactShapesPopup(
+                    selectedKind = uiState.selectedShapeKind,
+                    selectedUnit = uiState.selectedUnit,
+                    showDimensions = uiState.showShapeDimensions,
+                    filled = uiState.shapeFilled,
+                    onSelectKind = {
+                        viewModel.selectShapeKind(it)
+                        activePopup = DockPopupType.NONE
+                    },
+                    onSelectUnit = { viewModel.setMeasureUnit(it) },
+                    onToggleDimensions = { viewModel.toggleShowShapeDimensions() },
+                    onToggleFilled = { viewModel.toggleShapeFilled() },
+                )
+                DockPopupType.TOOLS -> CompactToolsPopup(
+                    selectedTool = uiState.selectedTool,
+                    showRuler = uiState.showRuler,
+                    showProtractor = uiState.showProtractor,
+                    showCompass = uiState.showCompass,
+                    showSetSquare = uiState.showSetSquare,
+                    spotlightEnabled = uiState.spotlightEnabled,
+                    curtainEnabled = uiState.curtainEnabled,
+                    magnifierEnabled = uiState.magnifierEnabled,
+                    floatingTimerEnabled = uiState.floatingTimerEnabled,
+                    scoreboardEnabled = uiState.scoreboardEnabled,
+                    splitBoardEnabled = uiState.splitBoardEnabled,
+                    onSelectTool = {
+                        viewModel.selectTool(it)
+                        activePopup = DockPopupType.NONE
+                    },
+                    onOpenTable = {
+                        activePopup = DockPopupType.NONE
+                        showTableDialog = true
+                    },
+                    onOpenTextEq = {
+                        activePopup = DockPopupType.NONE
+                        showTextDialog = true
+                    },
+                    onOpenSticky = {
+                        activePopup = DockPopupType.NONE
+                        showStickyDialog = true
+                    },
+                    onOpenImage = {
+                        activePopup = DockPopupType.NONE
+                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onToggleRuler = { viewModel.toggleRuler(); activePopup = DockPopupType.NONE },
+                    onToggleProtractor = { viewModel.toggleProtractor(); activePopup = DockPopupType.NONE },
+                    onToggleCompass = { viewModel.toggleCompass(); activePopup = DockPopupType.NONE },
+                    onToggleSetSquare = { viewModel.toggleSetSquare(); activePopup = DockPopupType.NONE },
+                    onOpenMathLab = { activePopup = DockPopupType.NONE; showMathLab = true },
+                    onToggleSpotlight = { viewModel.toggleSpotlight(); activePopup = DockPopupType.NONE },
+                    onToggleCurtain = { viewModel.toggleCurtain(); activePopup = DockPopupType.NONE },
+                    onToggleMagnifier = { viewModel.toggleMagnifier(); activePopup = DockPopupType.NONE },
+                    onToggleFloatingTimer = { viewModel.toggleFloatingTimer(); activePopup = DockPopupType.NONE },
+                    onToggleScoreboard = { viewModel.toggleScoreboard(); activePopup = DockPopupType.NONE },
+                    onToggleSplitBoard = { viewModel.toggleSplitBoard() },
+                    onOpenDice3D = { activePopup = DockPopupType.NONE; showDice3DDialog = true },
+                    onOpenNameSpinner = { activePopup = DockPopupType.NONE; showNameSpinnerDialog = true },
+                    onOpenScience3D = { activePopup = DockPopupType.NONE; showScience3DDialog = true },
+                    onOpenClassroomDialog = { activePopup = DockPopupType.NONE; showClassroomDialog = true },
+                )
+                DockPopupType.NONE -> Unit
+            }
+        }
+
+        // 7. Clean Floating Bottom Dock (8 controls, compact popups above!)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -903,125 +1012,128 @@ fun CanvasWorkspaceScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             ) {
-                // Ink color + width swatch
+                // Ink color + size swatch
                 Box(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { showColorDialog = true },
+                        .background(if (activePopup == DockPopupType.COLOR) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .clickable {
+                            activePopup = if (activePopup == DockPopupType.COLOR) DockPopupType.NONE else DockPopupType.COLOR
+                        }
+                        .testTag("dock_color_button"),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(30.dp)
+                            .size(28.dp)
                             .clip(CircleShape)
                             .background(Color(uiState.inkColor))
                             .border(2.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
                     )
                 }
 
-                DockToolButton("Pen", Icons.Rounded.Edit, uiState.selectedTool == DrawingTool.PEN) {
-                    viewModel.selectTool(DrawingTool.PEN)
+                // Pen (all pens + Search Pen in compact popup)
+                DockToolButton(
+                    label = if (isPenTool(uiState.selectedTool)) uiState.selectedTool.label else "Pen",
+                    icon = penToolIcon(uiState.selectedTool),
+                    selected = isPenTool(uiState.selectedTool) || activePopup == DockPopupType.PEN,
+                    hasPopup = true,
+                    tag = "dock_pen_button",
+                ) {
+                    activePopup = if (activePopup == DockPopupType.PEN) DockPopupType.NONE else DockPopupType.PEN
                 }
-                DockToolButton("Fountain", Icons.Rounded.Create, uiState.selectedTool == DrawingTool.FOUNTAIN) {
-                    viewModel.selectTool(DrawingTool.FOUNTAIN)
+
+                // Eraser (stroke eraser + palm erase + clear in compact popup)
+                DockToolButton(
+                    label = "Eraser",
+                    icon = Icons.Rounded.CleaningServices,
+                    selected = uiState.selectedTool == DrawingTool.ERASER || activePopup == DockPopupType.ERASER,
+                    hasPopup = true,
+                    tag = "dock_eraser_button",
+                ) {
+                    if (uiState.selectedTool != DrawingTool.ERASER) {
+                        viewModel.selectTool(DrawingTool.ERASER)
+                    }
+                    activePopup = if (activePopup == DockPopupType.ERASER) DockPopupType.NONE else DockPopupType.ERASER
                 }
-                DockToolButton("Brush", Icons.Rounded.Brush, uiState.selectedTool == DrawingTool.CALLIGRAPHY) {
-                    viewModel.selectTool(DrawingTool.CALLIGRAPHY)
+
+                // Clear all button right beside Eraser
+                DockToolButton(
+                    label = "Clear",
+                    icon = Icons.Rounded.DeleteSweep,
+                    selected = false,
+                    destructive = true,
+                    tag = "dock_clear_button",
+                ) {
+                    activePopup = DockPopupType.NONE
+                    showClearConfirm = true
                 }
-                DockToolButton("Marker", Icons.Rounded.BorderColor, uiState.selectedTool == DrawingTool.HIGHLIGHTER) {
-                    viewModel.selectTool(DrawingTool.HIGHLIGHTER)
+
+                // Undo / Redo right beside Clear
+                DockToolButton(
+                    label = "Undo",
+                    icon = Icons.AutoMirrored.Rounded.Undo,
+                    selected = false,
+                    enabled = uiState.canUndo,
+                    tag = "dock_undo_button",
+                ) {
+                    activePopup = DockPopupType.NONE
+                    viewModel.undo()
                 }
-                DockToolButton("Chalk", Icons.Rounded.AutoFixHigh, uiState.selectedTool == DrawingTool.CHALK) {
-                    viewModel.selectTool(DrawingTool.CHALK)
+                DockToolButton(
+                    label = "Redo",
+                    icon = Icons.AutoMirrored.Rounded.Redo,
+                    selected = false,
+                    enabled = uiState.canRedo,
+                    tag = "dock_redo_button",
+                ) {
+                    activePopup = DockPopupType.NONE
+                    viewModel.redo()
                 }
-                DockToolButton("Neon", Icons.Rounded.ElectricBolt, uiState.selectedTool == DrawingTool.NEON) {
-                    viewModel.selectTool(DrawingTool.NEON)
+
+                // Shapes (compact 2D/3D popup)
+                DockToolButton(
+                    label = "Shapes",
+                    icon = Icons.Rounded.Category,
+                    selected = uiState.selectedTool == DrawingTool.SHAPE || activePopup == DockPopupType.SHAPES,
+                    hasPopup = true,
+                    tag = "dock_shapes_button",
+                ) {
+                    activePopup = if (activePopup == DockPopupType.SHAPES) DockPopupType.NONE else DockPopupType.SHAPES
                 }
-                DockToolButton("Rainbow", Icons.Rounded.Palette, uiState.selectedTool == DrawingTool.RAINBOW) {
-                    viewModel.selectTool(DrawingTool.RAINBOW)
-                }
-                DockToolButton("Dashed", Icons.Rounded.HorizontalRule, uiState.selectedTool == DrawingTool.DASHED) {
-                    viewModel.selectTool(DrawingTool.DASHED)
-                }
-                DockToolButton("Arrow", Icons.Rounded.TrendingUp, uiState.selectedTool == DrawingTool.ARROW_PEN) {
-                    viewModel.selectTool(DrawingTool.ARROW_PEN)
-                }
-                DockToolButton("Magic", Icons.Rounded.AutoGraph, uiState.selectedTool == DrawingTool.MAGIC_SHAPE) {
-                    viewModel.selectTool(DrawingTool.MAGIC_SHAPE)
-                }
-                DockToolButton("Search", Icons.Rounded.ImageSearch, showSearchPenDialog, accent = true) {
-                    showSearchPenDialog = true
-                }
-                DockToolButton("Eraser", Icons.Rounded.CleaningServices, uiState.selectedTool == DrawingTool.ERASER) {
-                    viewModel.selectTool(DrawingTool.ERASER)
-                }
-                DockToolButton("Select", Icons.Rounded.TouchApp, uiState.selectedTool == DrawingTool.SELECT) {
-                    viewModel.selectTool(DrawingTool.SELECT)
-                }
-                DockToolButton("Pan", Icons.Rounded.PanTool, uiState.selectedTool == DrawingTool.HAND_PAN) {
-                    viewModel.selectTool(DrawingTool.HAND_PAN)
-                }
-                DockToolButton("Laser", Icons.Rounded.Highlight, uiState.selectedTool == DrawingTool.LASER) {
-                    viewModel.selectTool(DrawingTool.LASER)
-                }
-                DockToolButton("Shapes", Icons.Rounded.Category, uiState.selectedTool == DrawingTool.SHAPE) {
-                    showShapeDialog = true
-                }
-                DockToolButton("Note", Icons.Rounded.StickyNote2, false) {
-                    showStickyDialog = true
-                }
-                DockToolButton("Table", Icons.Rounded.TableChart, showTableDialog) {
-                    showTableDialog = true
-                }
-                DockToolButton("Text/Eq", Icons.Rounded.TextFields, false) {
-                    showTextDialog = true
-                }
-                DockToolButton("Image", Icons.Rounded.AddPhotoAlternate, false) {
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
-                DockToolButton("Lab", Icons.Rounded.Science, false, accent = true) {
-                    showMathLab = true
-                }
-                DockToolButton("Class", Icons.Rounded.School, false) {
-                    showClassroomDialog = true
+
+                // Tools (Table, Text/Eq, Note, Image, Select, Pan, Laser, Geometry, Classroom)
+                val anyToolActive = uiState.selectedTool in setOf(
+                    DrawingTool.SELECT, DrawingTool.HAND_PAN, DrawingTool.LASER
+                ) || uiState.showRuler || uiState.showProtractor || uiState.showCompass ||
+                    uiState.showSetSquare || uiState.spotlightEnabled || uiState.curtainEnabled ||
+                    uiState.magnifierEnabled || uiState.scoreboardEnabled || uiState.floatingTimerEnabled ||
+                    uiState.splitBoardEnabled
+                DockToolButton(
+                    label = "Tools",
+                    icon = Icons.Rounded.Build,
+                    selected = activePopup == DockPopupType.TOOLS || anyToolActive,
+                    accent = !anyToolActive && activePopup != DockPopupType.TOOLS,
+                    hasPopup = true,
+                    tag = "dock_tools_button",
+                ) {
+                    activePopup = if (activePopup == DockPopupType.TOOLS) DockPopupType.NONE else DockPopupType.TOOLS
                 }
             }
         }
     }
 
-    // Dialogs
-    if (showColorDialog) {
-        ColorStrokeDialog(
-            selectedColor = uiState.inkColor,
-            strokeWidth = uiState.strokeWidth,
-            onColorSelected = { viewModel.setInkColor(it) },
-            onStrokeWidthChanged = { viewModel.setStrokeWidth(it) },
-            onDismiss = { showColorDialog = false },
-        )
-    }
-    if (showShapeDialog) {
-        ShapePickerDialog(
-            selectedKind = uiState.selectedShapeKind,
-            selectedUnit = uiState.selectedUnit,
-            showDimensions = uiState.showShapeDimensions,
-            filled = uiState.shapeFilled,
-            onSelectKind = { viewModel.selectShapeKind(it) },
-            onSelectUnit = { viewModel.setMeasureUnit(it) },
-            onToggleDimensions = { viewModel.toggleShowShapeDimensions() },
-            onToggleFilled = { viewModel.toggleShapeFilled() },
-            onDismiss = { showShapeDialog = false },
-        )
-    }
+    // Dialogs (only full editors/pickers remain dialogs)
     if (showSearchPenDialog) {
         SearchPenDialog(
             onSelectImage = { result -> viewModel.insertSearchedImage(result) },
@@ -1133,8 +1245,13 @@ private fun DockToolButton(
     icon: ImageVector,
     selected: Boolean,
     accent: Boolean = false,
+    destructive: Boolean = false,
+    enabled: Boolean = true,
+    hasPopup: Boolean = false,
+    tag: String = "",
     onClick: () -> Unit,
 ) {
+    val alpha = if (enabled) 1f else 0.36f
     val bg = when {
         selected -> MaterialTheme.colorScheme.primaryContainer
         accent -> MaterialTheme.colorScheme.tertiaryContainer
@@ -1142,22 +1259,45 @@ private fun DockToolButton(
     }
     val fg = when {
         selected -> MaterialTheme.colorScheme.primary
+        destructive -> MaterialTheme.colorScheme.error
         accent -> MaterialTheme.colorScheme.onTertiaryContainer
         else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+    }.copy(alpha = alpha)
+    Box(
         modifier = Modifier
             .widthIn(min = 48.dp)
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+            .then(if (tag.isNotBlank()) Modifier.testTag(tag) else Modifier),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(21.dp))
-        Text(label, fontSize = 10.sp, color = fg, maxLines = 1, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(20.dp))
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                color = fg,
+                maxLines = 1,
+                fontWeight = if (selected || destructive) FontWeight.Bold else FontWeight.Medium,
+            )
+        }
+        if (hasPopup) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 2.dp, end = 1.dp)
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(fg.copy(alpha = 0.7f)),
+            )
+        }
     }
 }
 
