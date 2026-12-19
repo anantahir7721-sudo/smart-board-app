@@ -1,0 +1,6 @@
+{
+  "name": "BoardSync",
+  "description": "Low-latency smart interactive whiteboard with real local Wi-Fi smartphone companion sync, math & science drafting tools, and eco-RAM performance for older Android panels.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

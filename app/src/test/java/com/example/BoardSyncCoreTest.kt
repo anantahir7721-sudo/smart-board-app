@@ -1,0 +1,58 @@
+package com.example
+
+import com.example.data.ShapeKind
+import com.example.data.StrokePoint
+import com.example.math.MathEngine
+import com.example.math.ShapeRecognizer
+import com.example.science.PeriodicTableData
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+class BoardSyncCoreTest {
+
+    @Test
+    fun `math engine evaluates arithmetic and trig expressions`() {
+        assertEquals(14.0, MathEngine.evaluate("2 + 3 * 4"), 1e-6)
+        assertEquals(1.0, MathEngine.evaluate("sin(pi/2)"), 1e-6)
+        assertEquals(4.0, MathEngine.evaluate("sqrt(16)"), 1e-6)
+        assertEquals(2.0, MathEngine.evaluate("log(100)"), 1e-6)
+        assertEquals(9.0, MathEngine.evaluate("x^2", xValue = 3.0), 1e-6)
+        assertEquals("42", MathEngine.formatResult(42.0))
+    }
+
+    @Test
+    fun `unit converter handles length and temperature`() {
+        assertEquals(250.0, MathEngine.convertUnit(2.5, "m", "cm", MathEngine.UnitCategory.LENGTH), 1e-6)
+        assertEquals(212.0, MathEngine.convertUnit(100.0, "°C", "°F", MathEngine.UnitCategory.TEMP), 1e-6)
+        assertEquals(273.15, MathEngine.convertUnit(0.0, "°C", "K", MathEngine.UnitCategory.TEMP), 1e-6)
+    }
+
+    @Test
+    fun `periodic table contains all 118 elements`() {
+        assertEquals(118, PeriodicTableData.elements.size)
+        assertEquals("H", PeriodicTableData.elements.first().symbol)
+        assertEquals("Og", PeriodicTableData.elements.last().symbol)
+        assertTrue(PeriodicTableData.elements.any { it.symbol == "Au" && it.number == 79 })
+    }
+
+    @Test
+    fun `shape recognizer detects line and circle`() {
+        val linePts = (0..12).map { i -> StrokePoint(i * 20f, 100f + (i % 2) * 1.5f) }
+        val line = ShapeRecognizer.recognize(linePts, 0xFF0B63CE, 5f)
+        assertNotNull(line)
+        assertEquals(ShapeKind.LINE, line?.kind)
+
+        val circlePts = (0..24).map { i ->
+            val a = (i / 24.0) * 2.0 * PI
+            StrokePoint(200f + (80f * cos(a)).toFloat(), 200f + (80f * sin(a)).toFloat())
+        }
+        val circle = ShapeRecognizer.recognize(circlePts, 0xFF0F766E, 5f)
+        assertNotNull(circle)
+        assertEquals(ShapeKind.CIRCLE, circle?.kind)
+    }
+}
