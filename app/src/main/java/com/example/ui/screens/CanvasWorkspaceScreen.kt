@@ -60,8 +60,14 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.ZoomIn
 import android.graphics.Bitmap
+import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,10 +81,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,10 +98,13 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.DrawingTool
@@ -123,6 +134,8 @@ import com.example.ui.canvas.SetSquareOverlay
 import com.example.ui.canvas.SnapKind
 import com.example.ui.canvas.SnapResult
 import com.example.ui.canvas.SpotlightOverlay
+import com.example.ui.canvas.StylusHoverState
+import com.example.ui.canvas.StylusInputHelper
 import com.example.ui.canvas.drawBoardBackground
 import com.example.ui.canvas.drawDiagramStamp
 import com.example.ui.canvas.drawLaserTrail
@@ -185,9 +198,25 @@ fun CanvasWorkspaceScreen(
     var snapAnchorScreen by remember { mutableStateOf<Offset?>(null) }
     var activeSnap by remember { mutableStateOf<SnapResult?>(null) }
 
-    // Palm erase live contact state
+    // Palm erase & Samsung S Pen live state
     var isPalmErasing by remember { mutableStateOf(false) }
     var palmIndicatorPos by remember { mutableStateOf<Offset?>(null) }
+    var stylusHover by remember { mutableStateOf<StylusHoverState?>(null) }
+    var stylusEraserPos by remember { mutableStateOf<Offset?>(null) }
+    var activePointerId by remember { mutableIntStateOf(MotionEvent.INVALID_POINTER_ID) }
+    var activeIsStylus by remember { mutableStateOf(false) }
+    var activeStylusErasing by remember { mutableStateOf(false) }
+    var isStylusDown by remember { mutableStateOf(false) }
+    var isStylusHovering by remember { mutableStateOf(false) }
+    var lastStylusActiveMs by remember { mutableLongStateOf(0L) }
+    var lastSelectDragScreen by remember { mutableStateOf<Offset?>(null) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val hostView = LocalView.current
+    val latestUiState by rememberUpdatedState(uiState)
+    val latestPage by rememberUpdatedState(page)
+    val latestPan by rememberUpdatedState(panOffset)
+    val latestZoom by rememberUpdatedState(zoom)
 
     var activePopup by remember { mutableStateOf(DockPopupType.NONE) }
     BackHandler(enabled = activePopup != DockPopupType.NONE) { activePopup = DockPopupType.NONE }
@@ -222,226 +251,470 @@ fun CanvasWorkspaceScreen(
         }
     }
 
-    fun toWorld(screenPos: Offset): Offset = (screenPos - panOffset) / zoom
+    fun toWorld(screenPos: Offset): Offset = (screenPos - latestPan) / latestZoom
+
+    fun clearTransientStroke() {
+        activeStrokePoints.clear()
+        previewShape = null
+        activeSnap = null
+        snapAnchorScreen = null
+        lastSelectDragScreen = null
+    }
+
+    fun isStrokePenTool(tool: DrawingTool): Boolean = when (tool) {
+        DrawingTool.PEN,
+        DrawingTool.FOUNTAIN,
+        DrawingTool.CALLIGRAPHY,
+        DrawingTool.HIGHLIGHTER,
+        DrawingTool.CHALK,
+        DrawingTool.NEON,
+        DrawingTool.RAINBOW,
+        DrawingTool.DASHED,
+        DrawingTool.ARROW_PEN -> true
+        else -> false
+    }
+
+    fun startStrokeOrTool(
+        screenPos: Offset,
+        pressureFactor: Float,
+        isEraserOverride: Boolean,
+    ) {
+        val st = latestUiState
+        val world = toWorld(screenPos)
+        if (isEraserOverride) {
+            clearTransientStroke()
+            stylusEraserPos = screenPos
+            eraseNear(world, latestPage, viewModel, hitRadius = 30f)
+            return
+        }
+        when {
+            isStrokePenTool(st.selectedTool) || st.selectedTool == DrawingTool.MAGIC_SHAPE -> {
+                val isRightSplit = st.splitBoardEnabled && canvasSize.width > 0 && screenPos.x > canvasSize.width / 2f
+                activeStrokeColor = if (isRightSplit) st.splitSecondColor else st.inkColor
+                snapAnchorScreen = screenPos
+                activeSnap = null
+                activeStrokePoints.clear()
+                activeStrokePoints.add(StrokePoint(world.x, world.y, pressureFactor))
+            }
+            st.selectedTool == DrawingTool.SHAPE -> {
+                previewShape = ShapeElement(
+                    kind = st.selectedShapeKind,
+                    startX = world.x,
+                    startY = world.y,
+                    endX = world.x,
+                    endY = world.y,
+                    color = st.inkColor,
+                    strokeWidth = st.strokeWidth,
+                    filled = st.shapeFilled,
+                    showDimensions = st.showShapeDimensions || st.selectedShapeKind.is3D,
+                    unit = st.selectedUnit,
+                )
+            }
+            st.selectedTool == DrawingTool.LASER -> viewModel.appendLaserPoint(world.x, world.y)
+            st.selectedTool == DrawingTool.ERASER -> {
+                stylusEraserPos = screenPos
+                eraseNear(world, latestPage, viewModel)
+            }
+            st.selectedTool == DrawingTool.SELECT -> {
+                val hit = findElementAt(world, latestPage)
+                viewModel.selectElement(hit)
+                lastSelectDragScreen = screenPos
+            }
+            else -> Unit
+        }
+    }
+
+    fun appendStrokeOrTool(
+        screenPos: Offset,
+        pressureFactor: Float,
+        isEraserOverride: Boolean,
+    ) {
+        val st = latestUiState
+        val world = toWorld(screenPos)
+        if (isEraserOverride) {
+            stylusEraserPos = screenPos
+            eraseNear(world, latestPage, viewModel, hitRadius = 30f)
+            return
+        }
+        when {
+            isStrokePenTool(st.selectedTool) -> {
+                val anchor = snapAnchorScreen ?: screenPos
+                val snap = (if (st.showRuler) InstrumentSnapping.trySnapToRuler(anchor, screenPos, rulerState, st.selectedUnit) else null)
+                    ?: (if (st.showProtractor) InstrumentSnapping.trySnapToProtractor(anchor, screenPos, protractorState, st.selectedUnit) else null)
+                    ?: (if (st.showCompass) InstrumentSnapping.trySnapToCompass(anchor, screenPos, compassState) else null)
+                    ?: (if (st.showSetSquare) InstrumentSnapping.trySnapToSetSquare(anchor, screenPos, setSquareState, st.selectedUnit) else null)
+                if (snap != null) {
+                    activeSnap = snap
+                    activeStrokePoints.clear()
+                    if (snap.kind == SnapKind.PROTRACTOR_ARC || snap.kind == SnapKind.COMPASS) {
+                        InstrumentSnapping.buildArcPoints(
+                            snap.arcCenter, snap.arcRadius, snap.arcStartRad, snap.arcEndRad,
+                        ).forEach { sp ->
+                            val wp = toWorld(sp)
+                            activeStrokePoints.add(StrokePoint(wp.x, wp.y, 1f))
+                        }
+                    } else {
+                        val ws = toWorld(snap.start)
+                        val we = toWorld(snap.end)
+                        activeStrokePoints.add(StrokePoint(ws.x, ws.y, 1f))
+                        activeStrokePoints.add(StrokePoint(we.x, we.y, 1f))
+                    }
+                } else {
+                    activeSnap = null
+                    val last = activeStrokePoints.lastOrNull()
+                    val minDistSq = if (st.ecoRamMode) 12f else 3.2f
+                    if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= minDistSq) {
+                        activeStrokePoints.add(StrokePoint(world.x, world.y, pressureFactor))
+                    }
+                }
+            }
+            st.selectedTool == DrawingTool.MAGIC_SHAPE -> {
+                val last = activeStrokePoints.lastOrNull()
+                if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= 4.5f) {
+                    activeStrokePoints.add(StrokePoint(world.x, world.y, pressureFactor))
+                }
+            }
+            st.selectedTool == DrawingTool.SHAPE -> {
+                previewShape = previewShape?.copy(endX = world.x, endY = world.y)
+            }
+            st.selectedTool == DrawingTool.LASER -> viewModel.appendLaserPoint(world.x, world.y)
+            st.selectedTool == DrawingTool.ERASER -> {
+                stylusEraserPos = screenPos
+                eraseNear(world, latestPage, viewModel)
+            }
+            st.selectedTool == DrawingTool.SELECT -> {
+                val prev = lastSelectDragScreen
+                if (prev != null) {
+                    val drag = screenPos - prev
+                    lastSelectDragScreen = screenPos
+                    st.selectedElementId?.let { id ->
+                        viewModel.moveElement(id, drag.x / latestZoom, drag.y / latestZoom)
+                    }
+                } else {
+                    lastSelectDragScreen = screenPos
+                }
+            }
+            else -> Unit
+        }
+    }
+
+    fun finishStrokeOrTool(isEraserOverride: Boolean) {
+        val st = latestUiState
+        if (isEraserOverride) {
+            clearTransientStroke()
+            stylusEraserPos = null
+            return
+        }
+        when {
+            isStrokePenTool(st.selectedTool) || st.selectedTool == DrawingTool.MAGIC_SHAPE -> {
+                val snap = activeSnap
+                if (snap != null && (snap.kind == SnapKind.RULER || snap.kind == SnapKind.SET_SQUARE || snap.kind == SnapKind.PROTRACTOR_BASE || snap.kind == SnapKind.PROTRACTOR_RAY)) {
+                    val ws = toWorld(snap.start)
+                    val we = toWorld(snap.end)
+                    viewModel.addShape(
+                        ShapeElement(
+                            kind = ShapeKind.LINE,
+                            startX = ws.x,
+                            startY = ws.y,
+                            endX = we.x,
+                            endY = we.y,
+                            color = activeStrokeColor,
+                            strokeWidth = st.strokeWidth,
+                        )
+                    )
+                    viewModel.showToast("Snapped: ${snap.label}")
+                } else if (activeStrokePoints.isNotEmpty()) {
+                    viewModel.commitStroke(
+                        points = activeStrokePoints.toList(),
+                        colorOverride = activeStrokeColor,
+                    )
+                }
+                clearTransientStroke()
+            }
+            st.selectedTool == DrawingTool.SHAPE -> {
+                previewShape?.let { viewModel.addShape(it) }
+                previewShape = null
+            }
+            st.selectedTool == DrawingTool.ERASER -> stylusEraserPos = null
+            st.selectedTool == DrawingTool.SELECT -> lastSelectDragScreen = null
+            else -> Unit
+        }
+    }
+
+    fun pressureForStylus(event: MotionEvent, idx: Int, historicalIdx: Int = -1): Float {
+        val st = latestUiState
+        val useTilt = st.selectedTool == DrawingTool.CALLIGRAPHY || st.selectedTool == DrawingTool.CHALK
+        val rawP = if (historicalIdx >= 0) event.getHistoricalPressure(idx, historicalIdx) else event.getPressure(idx)
+        val tilt = if (useTilt) {
+            runCatching {
+                if (historicalIdx >= 0) {
+                    event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, idx, historicalIdx)
+                } else {
+                    event.getAxisValue(MotionEvent.AXIS_TILT, idx)
+                }
+            }.getOrDefault(0f)
+        } else 0f
+        return StylusInputHelper.normalizeStylusPressure(rawP, tilt, useTiltBoost = useTilt)
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(page.background.colorLong))) {
-        // 1. Main Low-Latency Vector Canvas
+        // 1. Main Low-Latency Vector Canvas (native Samsung S Pen + smart palm rejection + palm erase)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInteropFilter { event ->
-                    if (!uiState.palmEraseEnabled) return@pointerInteropFilter false
-                    val action = event.actionMasked
-                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                        val wasPalm = isPalmErasing
-                        isPalmErasing = false
-                        palmIndicatorPos = null
-                        return@pointerInteropFilter wasPalm
-                    }
-                    val sens = uiState.palmSensitivity
-                    val toolIsEraser = event.getToolType(0) == MotionEvent.TOOL_TYPE_ERASER
-                    val largeTouch = event.getSize(0) >= sens.sizeThreshold || event.getTouchMajor(0) >= sens.majorPxThreshold
-                    val multiPalm = event.pointerCount >= 3
-                    if (toolIsEraser || largeTouch || multiPalm) {
-                        var sumX = 0f
-                        var sumY = 0f
-                        for (i in 0 until event.pointerCount) {
-                            sumX += event.getX(i)
-                            sumY += event.getY(i)
+                .onSizeChanged { canvasSize = it }
+                // Passive hover observer for S Pen hover cursor & pre-touch palm rejection
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val pe = awaitPointerEvent(PointerEventPass.Initial)
+                            val ch = pe.changes.firstOrNull {
+                                it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                            } ?: continue
+                            val nowMs = SystemClock.uptimeMillis()
+                            when (pe.type) {
+                                PointerEventType.Enter, PointerEventType.Move -> {
+                                    lastStylusActiveMs = nowMs
+                                    if (!ch.pressed) {
+                                        isStylusHovering = true
+                                        val btnErase = ch.type == PointerType.Eraser ||
+                                            pe.buttons.isSecondaryPressed ||
+                                            pe.buttons.isTertiaryPressed
+                                        stylusHover = StylusHoverState(position = ch.position, isEraser = btnErase)
+                                    } else {
+                                        stylusHover = null
+                                    }
+                                }
+                                PointerEventType.Exit -> {
+                                    isStylusHovering = false
+                                    stylusHover = null
+                                }
+                                PointerEventType.Press -> {
+                                    isStylusHovering = false
+                                    stylusHover = null
+                                    lastStylusActiveMs = nowMs
+                                }
+                                else -> Unit
+                            }
                         }
-                        val cx = sumX / event.pointerCount.coerceAtLeast(1)
-                        val cy = sumY / event.pointerCount.coerceAtLeast(1)
-                        val screenPos = Offset(cx, cy)
-                        isPalmErasing = true
-                        palmIndicatorPos = screenPos
-                        activeStrokePoints.clear()
-                        activeSnap = null
-                        eraseNear(toWorld(screenPos), page, viewModel, hitRadius = 48f)
+                    }
+                }
+                .pointerInteropFilter { event ->
+                    val st = latestUiState
+                    if (st.selectedTool == DrawingTool.HAND_PAN) {
+                        stylusEraserPos = null
+                        return@pointerInteropFilter false
+                    }
+
+                    val nowMs = SystemClock.uptimeMillis()
+                    val action = event.actionMasked
+                    val actionIdx = event.actionIndex
+                    val stylusIdx = StylusInputHelper.findStylusPointerIndex(event)
+
+                    // ---- A. Samsung S Pen / Active Stylus Path (highest priority, zero touch slop) ----
+                    if (stylusIdx >= 0) {
+                        lastStylusActiveMs = nowMs
+                        stylusHover = null
+                        val stylusPtrId = event.getPointerId(stylusIdx)
+                        val eraserPressed = StylusInputHelper.isStylusEraserActive(event, stylusIdx)
+
+                        // If a resting palm/finger started a gesture before the S Pen landed, cancel it immediately.
+                        if (!activeIsStylus && activePointerId != MotionEvent.INVALID_POINTER_ID || isPalmErasing) {
+                            isPalmErasing = false
+                            palmIndicatorPos = null
+                            clearTransientStroke()
+                            activePointerId = MotionEvent.INVALID_POINTER_ID
+                        }
+
+                        when (action) {
+                            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                                if (action == MotionEvent.ACTION_DOWN || actionIdx == stylusIdx) {
+                                    runCatching { hostView.requestUnbufferedDispatch(event) }
+                                    isStylusDown = true
+                                    activeIsStylus = true
+                                    activePointerId = stylusPtrId
+                                    activeStylusErasing = eraserPressed
+                                    val pos = Offset(event.getX(stylusIdx), event.getY(stylusIdx))
+                                    val pFactor = pressureForStylus(event, stylusIdx)
+                                    startStrokeOrTool(pos, pFactor, isEraserOverride = eraserPressed)
+                                }
+                                return@pointerInteropFilter true
+                            }
+                            MotionEvent.ACTION_MOVE -> {
+                                if (!activeIsStylus || activePointerId != stylusPtrId) {
+                                    activeIsStylus = true
+                                    activePointerId = stylusPtrId
+                                    activeStylusErasing = eraserPressed
+                                    val pos = Offset(event.getX(stylusIdx), event.getY(stylusIdx))
+                                    startStrokeOrTool(pos, pressureForStylus(event, stylusIdx), eraserPressed)
+                                    return@pointerInteropFilter true
+                                }
+                                // Support toggling side button cleanly mid-stroke
+                                if (eraserPressed != activeStylusErasing) {
+                                    if (eraserPressed) {
+                                        clearTransientStroke()
+                                        activeStylusErasing = true
+                                    } else {
+                                        activeStylusErasing = false
+                                        stylusEraserPos = null
+                                        val pos = Offset(event.getX(stylusIdx), event.getY(stylusIdx))
+                                        startStrokeOrTool(pos, pressureForStylus(event, stylusIdx), false)
+                                        return@pointerInteropFilter true
+                                    }
+                                }
+                                // Full 240Hz+ historical batching for silky S Pen curves
+                                val hCount = event.historySize
+                                for (h in 0 until hCount) {
+                                    val hPos = Offset(event.getHistoricalX(stylusIdx, h), event.getHistoricalY(stylusIdx, h))
+                                    val hPress = pressureForStylus(event, stylusIdx, historicalIdx = h)
+                                    appendStrokeOrTool(hPos, hPress, isEraserOverride = activeStylusErasing)
+                                }
+                                val pos = Offset(event.getX(stylusIdx), event.getY(stylusIdx))
+                                appendStrokeOrTool(pos, pressureForStylus(event, stylusIdx), isEraserOverride = activeStylusErasing)
+                                return@pointerInteropFilter true
+                            }
+                            MotionEvent.ACTION_POINTER_UP -> {
+                                if (event.getPointerId(actionIdx) == stylusPtrId) {
+                                    val wasEraser = activeStylusErasing
+                                    isStylusDown = false
+                                    activeIsStylus = false
+                                    activeStylusErasing = false
+                                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                                    stylusEraserPos = null
+                                    finishStrokeOrTool(isEraserOverride = wasEraser)
+                                }
+                                return@pointerInteropFilter true
+                            }
+                            MotionEvent.ACTION_UP -> {
+                                val wasEraser = activeStylusErasing
+                                isStylusDown = false
+                                activeIsStylus = false
+                                activeStylusErasing = false
+                                activePointerId = MotionEvent.INVALID_POINTER_ID
+                                stylusEraserPos = null
+                                finishStrokeOrTool(isEraserOverride = wasEraser)
+                                return@pointerInteropFilter true
+                            }
+                            MotionEvent.ACTION_CANCEL -> {
+                                isStylusDown = false
+                                activeIsStylus = false
+                                activeStylusErasing = false
+                                activePointerId = MotionEvent.INVALID_POINTER_ID
+                                stylusEraserPos = null
+                                clearTransientStroke()
+                                return@pointerInteropFilter true
+                            }
+                        }
                         return@pointerInteropFilter true
                     }
-                    false
+
+                    // ---- B. Finger / Palm Path (with smart S Pen palm rejection) ----
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                        val handled = isPalmErasing || (!activeIsStylus && activePointerId != MotionEvent.INVALID_POINTER_ID)
+                        if (isPalmErasing) {
+                            isPalmErasing = false
+                            palmIndicatorPos = null
+                        } else if (!activeIsStylus && activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (action == MotionEvent.ACTION_CANCEL) clearTransientStroke()
+                            else finishStrokeOrTool(isEraserOverride = false)
+                        }
+                        isStylusDown = false
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        activeIsStylus = false
+                        activeStylusErasing = false
+                        stylusEraserPos = null
+                        return@pointerInteropFilter handled
+                    }
+
+                    // Suppress resting palm / stray fingers while S Pen is writing, hovering, or in cooldown (or Stylus Only mode)
+                    if (StylusInputHelper.shouldRejectFingerTouch(
+                            nowMs = nowMs,
+                            lastStylusActiveMs = lastStylusActiveMs,
+                            isStylusHovering = isStylusHovering,
+                            isStylusDown = isStylusDown,
+                            stylusOnlyMode = st.stylusOnlyMode,
+                        )
+                    ) {
+                        isPalmErasing = false
+                        palmIndicatorPos = null
+                        return@pointerInteropFilter true
+                    }
+
+                    // Palm Erase (only when no S Pen is active/hovering)
+                    if (st.palmEraseEnabled) {
+                        val sens = st.palmSensitivity
+                        var largeTouch = false
+                        for (i in 0 until event.pointerCount) {
+                            if (event.getSize(i) >= sens.sizeThreshold || event.getTouchMajor(i) >= sens.majorPxThreshold) {
+                                largeTouch = true
+                                break
+                            }
+                        }
+                        val multiPalm = event.pointerCount >= 3
+                        if (largeTouch || multiPalm) {
+                            var sumX = 0f
+                            var sumY = 0f
+                            for (i in 0 until event.pointerCount) {
+                                sumX += event.getX(i)
+                                sumY += event.getY(i)
+                            }
+                            val screenPos = Offset(
+                                sumX / event.pointerCount.coerceAtLeast(1),
+                                sumY / event.pointerCount.coerceAtLeast(1),
+                            )
+                            isPalmErasing = true
+                            palmIndicatorPos = screenPos
+                            clearTransientStroke()
+                            eraseNear(toWorld(screenPos), latestPage, viewModel, hitRadius = 48f)
+                            return@pointerInteropFilter true
+                        }
+                    }
+
+                    // Normal single-finger drawing when no stylus is near
+                    when (action) {
+                        MotionEvent.ACTION_DOWN -> {
+                            activeIsStylus = false
+                            activeStylusErasing = false
+                            activePointerId = event.getPointerId(0)
+                            startStrokeOrTool(Offset(event.getX(0), event.getY(0)), pressureFactor = 1f, isEraserOverride = false)
+                            return@pointerInteropFilter true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (isPalmErasing) return@pointerInteropFilter true
+                            val idx = event.findPointerIndex(activePointerId)
+                            if (idx >= 0) {
+                                for (h in 0 until event.historySize) {
+                                    appendStrokeOrTool(
+                                        Offset(event.getHistoricalX(idx, h), event.getHistoricalY(idx, h)),
+                                        pressureFactor = 1f,
+                                        isEraserOverride = false,
+                                    )
+                                }
+                                appendStrokeOrTool(
+                                    Offset(event.getX(idx), event.getY(idx)),
+                                    pressureFactor = 1f,
+                                    isEraserOverride = false,
+                                )
+                            }
+                            return@pointerInteropFilter true
+                        }
+                        MotionEvent.ACTION_POINTER_UP -> {
+                            if (event.getPointerId(actionIdx) == activePointerId) {
+                                activePointerId = MotionEvent.INVALID_POINTER_ID
+                                finishStrokeOrTool(isEraserOverride = false)
+                            }
+                            return@pointerInteropFilter true
+                        }
+                    }
+                    true
                 }
-                .pointerInput(
-                    uiState.selectedTool,
-                    uiState.inkColor,
-                    uiState.strokeWidth,
-                    uiState.selectedShapeKind,
-                    uiState.selectedUnit,
-                    uiState.showShapeDimensions,
-                    uiState.shapeFilled,
-                    uiState.splitBoardEnabled,
-                    uiState.showRuler,
-                    uiState.showProtractor,
-                    uiState.showCompass,
-                    uiState.showSetSquare,
-                    panOffset,
-                    zoom,
-                ) {
+                .pointerInput(uiState.selectedTool == DrawingTool.HAND_PAN) {
                     if (uiState.selectedTool == DrawingTool.HAND_PAN) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
                             val newZoom = (zoom * gestureZoom).coerceIn(0.45f, 3.2f)
                             zoom = newZoom
                             panOffset += pan
                         }
-                    } else {
-                        detectDragGestures(
-                            onDragStart = { screenPos ->
-                                val world = toWorld(screenPos)
-                                when (uiState.selectedTool) {
-                                    DrawingTool.PEN,
-                                    DrawingTool.FOUNTAIN,
-                                    DrawingTool.CALLIGRAPHY,
-                                    DrawingTool.HIGHLIGHTER,
-                                    DrawingTool.CHALK,
-                                    DrawingTool.NEON,
-                                    DrawingTool.RAINBOW,
-                                    DrawingTool.DASHED,
-                                    DrawingTool.ARROW_PEN,
-                                    DrawingTool.MAGIC_SHAPE -> {
-                                        val isRightSplit = uiState.splitBoardEnabled && screenPos.x > size.width / 2f
-                                        activeStrokeColor = if (isRightSplit) uiState.splitSecondColor else uiState.inkColor
-                                        snapAnchorScreen = screenPos
-                                        activeSnap = null
-                                        activeStrokePoints.clear()
-                                        activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
-                                    }
-                                    DrawingTool.SHAPE -> {
-                                        previewShape = ShapeElement(
-                                            kind = uiState.selectedShapeKind,
-                                            startX = world.x,
-                                            startY = world.y,
-                                            endX = world.x,
-                                            endY = world.y,
-                                            color = uiState.inkColor,
-                                            strokeWidth = uiState.strokeWidth,
-                                            filled = uiState.shapeFilled,
-                                            showDimensions = uiState.showShapeDimensions || uiState.selectedShapeKind.is3D,
-                                            unit = uiState.selectedUnit,
-                                        )
-                                    }
-                                    DrawingTool.LASER -> viewModel.appendLaserPoint(world.x, world.y)
-                                    DrawingTool.ERASER -> eraseNear(world, page, viewModel)
-                                    DrawingTool.SELECT -> {
-                                        val hit = findElementAt(world, page)
-                                        viewModel.selectElement(hit)
-                                    }
-                                    else -> Unit
-                                }
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val world = toWorld(change.position)
-                                when (uiState.selectedTool) {
-                                    DrawingTool.PEN,
-                                    DrawingTool.FOUNTAIN,
-                                    DrawingTool.CALLIGRAPHY,
-                                    DrawingTool.HIGHLIGHTER,
-                                    DrawingTool.CHALK,
-                                    DrawingTool.NEON,
-                                    DrawingTool.RAINBOW,
-                                    DrawingTool.DASHED,
-                                    DrawingTool.ARROW_PEN -> {
-                                        val anchor = snapAnchorScreen ?: change.position
-                                        val snap = (if (uiState.showRuler) InstrumentSnapping.trySnapToRuler(anchor, change.position, rulerState, uiState.selectedUnit) else null)
-                                            ?: (if (uiState.showProtractor) InstrumentSnapping.trySnapToProtractor(anchor, change.position, protractorState, uiState.selectedUnit) else null)
-                                            ?: (if (uiState.showCompass) InstrumentSnapping.trySnapToCompass(anchor, change.position, compassState) else null)
-                                            ?: (if (uiState.showSetSquare) InstrumentSnapping.trySnapToSetSquare(anchor, change.position, setSquareState, uiState.selectedUnit) else null)
-                                        if (snap != null) {
-                                            activeSnap = snap
-                                            activeStrokePoints.clear()
-                                            if (snap.kind == SnapKind.PROTRACTOR_ARC || snap.kind == SnapKind.COMPASS) {
-                                                InstrumentSnapping.buildArcPoints(
-                                                    snap.arcCenter, snap.arcRadius, snap.arcStartRad, snap.arcEndRad,
-                                                ).forEach { sp ->
-                                                    val wp = toWorld(sp)
-                                                    activeStrokePoints.add(StrokePoint(wp.x, wp.y, 1f))
-                                                }
-                                            } else {
-                                                val ws = toWorld(snap.start)
-                                                val we = toWorld(snap.end)
-                                                activeStrokePoints.add(StrokePoint(ws.x, ws.y, 1f))
-                                                activeStrokePoints.add(StrokePoint(we.x, we.y, 1f))
-                                            }
-                                        } else {
-                                            activeSnap = null
-                                            val last = activeStrokePoints.lastOrNull()
-                                            val minDistSq = if (uiState.ecoRamMode) 12f else 5.5f
-                                            if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= minDistSq) {
-                                                activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
-                                            }
-                                        }
-                                    }
-                                    DrawingTool.MAGIC_SHAPE -> {
-                                        val last = activeStrokePoints.lastOrNull()
-                                        if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= 6f) {
-                                            activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
-                                        }
-                                    }
-                                    DrawingTool.SHAPE -> {
-                                        previewShape = previewShape?.copy(endX = world.x, endY = world.y)
-                                    }
-                                    DrawingTool.LASER -> viewModel.appendLaserPoint(world.x, world.y)
-                                    DrawingTool.ERASER -> eraseNear(world, page, viewModel)
-                                    DrawingTool.SELECT -> {
-                                        uiState.selectedElementId?.let { id ->
-                                            viewModel.moveElement(id, dragAmount.x / zoom, dragAmount.y / zoom)
-                                        }
-                                    }
-                                    else -> Unit
-                                }
-                            },
-                            onDragEnd = {
-                                when (uiState.selectedTool) {
-                                    DrawingTool.PEN,
-                                    DrawingTool.FOUNTAIN,
-                                    DrawingTool.CALLIGRAPHY,
-                                    DrawingTool.HIGHLIGHTER,
-                                    DrawingTool.CHALK,
-                                    DrawingTool.NEON,
-                                    DrawingTool.RAINBOW,
-                                    DrawingTool.DASHED,
-                                    DrawingTool.ARROW_PEN,
-                                    DrawingTool.MAGIC_SHAPE -> {
-                                        val snap = activeSnap
-                                        if (snap != null && (snap.kind == SnapKind.RULER || snap.kind == SnapKind.SET_SQUARE || snap.kind == SnapKind.PROTRACTOR_BASE || snap.kind == SnapKind.PROTRACTOR_RAY)) {
-                                            val ws = toWorld(snap.start)
-                                            val we = toWorld(snap.end)
-                                            viewModel.addShape(
-                                                ShapeElement(
-                                                    kind = ShapeKind.LINE,
-                                                    startX = ws.x,
-                                                    startY = ws.y,
-                                                    endX = we.x,
-                                                    endY = we.y,
-                                                    color = activeStrokeColor,
-                                                    strokeWidth = uiState.strokeWidth,
-                                                )
-                                            )
-                                            viewModel.showToast("Snapped: ${snap.label}")
-                                        } else if (activeStrokePoints.isNotEmpty()) {
-                                            viewModel.commitStroke(
-                                                points = activeStrokePoints.toList(),
-                                                colorOverride = activeStrokeColor,
-                                            )
-                                        }
-                                        activeStrokePoints.clear()
-                                        activeSnap = null
-                                        snapAnchorScreen = null
-                                    }
-                                    DrawingTool.SHAPE -> {
-                                        previewShape?.let { viewModel.addShape(it) }
-                                        previewShape = null
-                                    }
-                                    else -> Unit
-                                }
-                            },
-                            onDragCancel = {
-                                activeStrokePoints.clear()
-                                previewShape = null
-                                activeSnap = null
-                                snapAnchorScreen = null
-                            },
-                        )
                     }
                 },
         ) {
@@ -547,6 +820,58 @@ fun CanvasWorkspaceScreen(
                         center = p,
                         style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f),
                     )
+                }
+
+                // Active S Pen Eraser / Side-Button Ring Indicator
+                stylusEraserPos?.let { p ->
+                    drawCircle(
+                        color = Color(0xFFEF4444).copy(alpha = 0.16f),
+                        radius = 28f,
+                        center = p,
+                    )
+                    drawCircle(
+                        color = Color(0xFFEF4444).copy(alpha = 0.85f),
+                        radius = 28f,
+                        center = p,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.6f),
+                    )
+                }
+
+                // Samsung S Pen Hover Cursor Preview
+                stylusHover?.let { hv ->
+                    val eraserCursor = hv.isEraser || uiState.selectedTool == DrawingTool.ERASER
+                    if (eraserCursor) {
+                        drawCircle(
+                            color = Color(0xFFEF4444).copy(alpha = 0.12f),
+                            radius = 24f,
+                            center = hv.position,
+                        )
+                        drawCircle(
+                            color = Color(0xFFEF4444).copy(alpha = 0.72f),
+                            radius = 24f,
+                            center = hv.position,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.2f),
+                        )
+                    } else {
+                        val cursorR = (uiState.strokeWidth * zoom * 0.55f).coerceIn(6f, 26f)
+                        val inkCol = Color(uiState.inkColor)
+                        drawCircle(
+                            color = inkCol.copy(alpha = 0.22f),
+                            radius = cursorR,
+                            center = hv.position,
+                        )
+                        drawCircle(
+                            color = inkCol.copy(alpha = 0.88f),
+                            radius = cursorR,
+                            center = hv.position,
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.8f),
+                        )
+                        drawCircle(
+                            color = inkCol,
+                            radius = 2.4f,
+                            center = hv.position,
+                        )
+                    }
                 }
             }
 
@@ -997,6 +1322,8 @@ fun CanvasWorkspaceScreen(
                     },
                     onColorSelected = { viewModel.setInkColor(it) },
                     onStrokeWidthChanged = { viewModel.setStrokeWidth(it) },
+                    stylusOnlyMode = uiState.stylusOnlyMode,
+                    onToggleStylusOnly = { viewModel.toggleStylusOnlyMode() },
                 )
                 DockPopupType.ERASER -> CompactEraserPopup(
                     eraserActive = uiState.selectedTool == DrawingTool.ERASER,

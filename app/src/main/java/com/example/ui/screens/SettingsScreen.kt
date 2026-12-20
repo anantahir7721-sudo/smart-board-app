@@ -50,12 +50,14 @@ fun SettingsScreen(
     ecoRamMode: Boolean,
     palmEraseEnabled: Boolean,
     palmSensitivity: PalmSensitivity,
+    stylusOnlyMode: Boolean = false,
     memoryStats: BoardMemoryStats,
     updateState: UpdateUiState,
     onSetThemeMode: (AppThemeMode) -> Unit,
     onSetEcoRamMode: (Boolean) -> Unit,
     onTogglePalmErase: () -> Unit,
     onSetPalmSensitivity: (PalmSensitivity) -> Unit,
+    onToggleStylusOnly: () -> Unit = {},
     onSaveUpdateRepo: (String) -> Boolean,
     onSaveUpdateToken: (String) -> Unit,
     onCheckUpdates: () -> Unit,
@@ -171,6 +173,17 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("S Pen / Stylus Only Mode", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Auto-rejects resting palms while S Pen is active or hovering. Turn on to block all finger drawing too. Hold the S Pen side button to erase anytime.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = stylusOnlyMode, onCheckedChange = { onToggleStylusOnly() })
                     }
                 }
             }

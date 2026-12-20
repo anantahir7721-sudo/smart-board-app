@@ -19,3 +19,4 @@ debug.keystore
 .android-preview/
 .build-outputs/
 public/assets/aistudio/
+.ci-keystore/

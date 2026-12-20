@@ -15,6 +15,7 @@ import com.example.math.ShapeRecognizer
 import com.example.science.PeriodicTableData
 import com.example.ui.canvas.InstrumentSnapping
 import com.example.ui.canvas.RulerInstrumentState
+import com.example.ui.canvas.StylusInputHelper
 import com.example.update.ApkCompatibilityResult
 import com.example.update.evaluateApkCompatibility
 import org.junit.Assert.assertEquals
@@ -191,5 +192,36 @@ class BoardSyncCoreTest {
         assertTrue(sigConflict is ApkCompatibilityResult.Incompatible)
         assertTrue((sigConflict as ApkCompatibilityResult.Incompatible).message.contains("different key"))
         assertTrue(sigConflict.message.contains("Uninstall"))
+    }
+
+    @Test
+    fun `stylus helper normalizes pressure tilt and smart palm rejection`() {
+        val light = StylusInputHelper.normalizeStylusPressure(0.05f)
+        val medium = StylusInputHelper.normalizeStylusPressure(0.5f)
+        val heavy = StylusInputHelper.normalizeStylusPressure(1.0f)
+        assertTrue(light < medium && medium < heavy)
+        assertTrue(light >= 0.32f && heavy <= 1.55f)
+        assertEquals(0.35f, StylusInputHelper.normalizeStylusPressure(Float.NaN), 1e-4f)
+
+        val upright = StylusInputHelper.normalizeStylusPressure(0.6f, tiltRad = 0.0f, useTiltBoost = true)
+        val tilted = StylusInputHelper.normalizeStylusPressure(0.6f, tiltRad = 1.0f, useTiltBoost = true)
+        assertTrue(tilted > upright)
+
+        // Palm rejection while stylus is down, hovering, or within cooldown
+        assertTrue(StylusInputHelper.shouldRejectFingerTouch(1000L, 900L, isStylusHovering = false, isStylusDown = false, stylusOnlyMode = false))
+        assertTrue(StylusInputHelper.shouldRejectFingerTouch(5000L, 100L, isStylusHovering = true, isStylusDown = false, stylusOnlyMode = false))
+        assertTrue(StylusInputHelper.shouldRejectFingerTouch(5000L, 100L, isStylusHovering = false, isStylusDown = true, stylusOnlyMode = false))
+        assertTrue(StylusInputHelper.shouldRejectFingerTouch(5000L, 0L, isStylusHovering = false, isStylusDown = false, stylusOnlyMode = true))
+        // After cooldown expires in auto mode, finger input works again
+        assertTrue(!StylusInputHelper.shouldRejectFingerTouch(2000L, 900L, isStylusHovering = false, isStylusDown = false, stylusOnlyMode = false))
+
+        // Pressure variation detection
+        val uniformFinger = listOf(StrokePoint(0f, 0f, 1f), StrokePoint(10f, 10f, 1f))
+        val stylusRamp = listOf(StrokePoint(0f, 0f, 0.35f), StrokePoint(10f, 10f, 1.15f))
+        assertTrue(!StylusInputHelper.hasPressureVariation(uniformFinger))
+        assertTrue(StylusInputHelper.hasPressureVariation(stylusRamp))
+        val wLight = StylusInputHelper.computeSegmentWidth(10f, 0.4f, 0.4f, hasRealPressure = true)
+        val wHeavy = StylusInputHelper.computeSegmentWidth(10f, 1.2f, 1.2f, hasRealPressure = true)
+        assertTrue(wHeavy > wLight)
     }
 }

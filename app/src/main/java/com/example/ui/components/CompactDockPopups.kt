@@ -204,6 +204,8 @@ fun CompactPenPopup(
     onOpenSearchPen: () -> Unit,
     onColorSelected: (Long) -> Unit,
     onStrokeWidthChanged: (Float) -> Unit,
+    stylusOnlyMode: Boolean = false,
+    onToggleStylusOnly: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     PopoverCard(modifier = modifier.widthIn(min = 280.dp, max = 356.dp)) {
@@ -291,6 +293,22 @@ fun CompactPenPopup(
                 onValueChange = onStrokeWidthChanged,
                 valueRange = 2f..34f,
             )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("S Pen / Stylus Only", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "Ignores finger/palm while writing",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = stylusOnlyMode, onCheckedChange = { onToggleStylusOnly() })
+            }
         }
     }
 }

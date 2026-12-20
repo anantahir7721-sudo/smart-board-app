@@ -200,24 +200,26 @@ fun DrawScope.drawVectorStroke(
 
     if (rawPts.size == 1) {
         val c = Offset(rawPts[0].x, rawPts[0].y)
+        val dotW = (stroke.strokeWidth * rawPts[0].p.coerceIn(0.32f, 1.55f)).coerceIn(1.4f, 48f)
         if (stroke.tool == DrawingTool.CHALK && !ecoMode) {
-            drawCircle(baseColor.copy(alpha = 0.22f), stroke.strokeWidth * 0.92f, c)
-            drawCircle(baseColor.copy(alpha = 0.72f), stroke.strokeWidth * 0.54f, c)
+            drawCircle(baseColor.copy(alpha = 0.22f), dotW * 0.92f, c)
+            drawCircle(baseColor.copy(alpha = 0.72f), dotW * 0.54f, c)
             val s = stroke.id.hashCode()
             for (k in 0..8) {
-                val ox = chalkHash(s + k * 31) * stroke.strokeWidth * 0.8f
-                val oy = chalkHash(s + k * 57) * stroke.strokeWidth * 0.8f
+                val ox = chalkHash(s + k * 31) * dotW * 0.8f
+                val oy = chalkHash(s + k * 57) * dotW * 0.8f
                 val r = (0.9f + kotlin.math.abs(chalkHash(s + k * 91)) * 1.4f)
                 drawCircle(baseColor.copy(alpha = 0.35f), r, c + Offset(ox, oy))
             }
         } else {
-            drawCircle(baseColor, stroke.strokeWidth / 2f, c)
+            drawCircle(baseColor, dotW / 2f, c)
         }
         return
     }
 
     val smoothPts = smoothStrokePoints(rawPts)
     val path = buildSmoothPath(smoothPts)
+    val hasPressure = !ecoMode && StylusInputHelper.hasPressureVariation(rawPts)
 
     when (stroke.tool) {
         DrawingTool.HIGHLIGHTER -> {
@@ -232,7 +234,8 @@ fun DrawScope.drawVectorStroke(
             )
         }
         DrawingTool.CHALK -> {
-            val w = stroke.strokeWidth
+            val avgP = if (hasPressure) rawPts.map { it.p }.average().toFloat().coerceIn(0.45f, 1.45f) else 1f
+            val w = stroke.strokeWidth * avgP
             // Layer 1: Soft powdery chalk dust halo
             drawPath(
                 path = path,
@@ -313,22 +316,44 @@ fun DrawScope.drawVectorStroke(
             }
         }
         DrawingTool.CALLIGRAPHY -> {
-            // Smooth chisel nib with layered angled ribbon + ink density shading
-            drawPath(
-                path = path,
-                color = baseColor,
-                style = Stroke(
-                    width = stroke.strokeWidth * 1.25f,
-                    cap = StrokeCap.Square,
-                    join = StrokeJoin.Round,
-                ),
-            )
+            if (hasPressure) {
+                var smoothW = stroke.strokeWidth * rawPts.first().p.coerceIn(0.32f, 1.55f) * 1.2f
+                for (i in 1 until smoothPts.size) {
+                    val p0 = smoothPts[i - 1]
+                    val p1 = smoothPts[i]
+                    val targetW = StylusInputHelper.computeSegmentWidth(
+                        baseWidth = stroke.strokeWidth * 1.25f,
+                        p0 = rawPts[i - 1].p,
+                        p1 = rawPts[i].p,
+                        hasRealPressure = true,
+                    )
+                    smoothW = smoothW * 0.55f + targetW * 0.45f
+                    drawLine(
+                        color = baseColor,
+                        start = p0,
+                        end = p1,
+                        strokeWidth = smoothW,
+                        cap = StrokeCap.Square,
+                    )
+                }
+            } else {
+                // Smooth chisel nib with layered angled ribbon + ink density shading
+                drawPath(
+                    path = path,
+                    color = baseColor,
+                    style = Stroke(
+                        width = stroke.strokeWidth * 1.25f,
+                        cap = StrokeCap.Square,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
             if (!ecoMode) {
                 drawPath(
                     path = buildSmoothPath(smoothPts, dx = stroke.strokeWidth * 0.28f, dy = -stroke.strokeWidth * 0.28f),
-                    color = baseColor.copy(alpha = 0.58f),
+                    color = baseColor.copy(alpha = 0.52f),
                     style = Stroke(
-                        width = stroke.strokeWidth * 0.68f,
+                        width = stroke.strokeWidth * 0.62f,
                         cap = StrokeCap.Butt,
                         join = StrokeJoin.Round,
                     ),
@@ -336,8 +361,8 @@ fun DrawScope.drawVectorStroke(
             }
         }
         DrawingTool.FOUNTAIN -> {
-            // Velocity-smoothed fountain pen with silk-damped width transitions & tapered tail
-            var smoothW = stroke.strokeWidth
+            // Pressure- & velocity-smoothed fountain pen with silk-damped width transitions & tapered tail
+            var smoothW = stroke.strokeWidth * (if (hasPressure) rawPts.first().p.coerceIn(0.32f, 1.55f) else 1f)
             for (i in 1 until smoothPts.size) {
                 val p0 = smoothPts[i - 1]
                 val p1 = smoothPts[i]
@@ -347,8 +372,14 @@ fun DrawScope.drawVectorStroke(
                 val endTaper = if (smoothPts.size > 6 && i > smoothPts.size - 4) {
                     ((smoothPts.size - i) / 4f).coerceIn(0.42f, 1f)
                 } else 1f
-                val targetW = (stroke.strokeWidth * (1.32f - (dist / 48f)).coerceIn(0.48f, 1.38f) * endTaper).coerceIn(1.4f, 44f)
-                smoothW = smoothW * 0.72f + targetW * 0.28f
+                val targetW = StylusInputHelper.computeSegmentWidth(
+                    baseWidth = stroke.strokeWidth,
+                    p0 = rawPts[i - 1].p,
+                    p1 = rawPts[i].p,
+                    hasRealPressure = hasPressure,
+                    dist = dist,
+                ) * endTaper
+                smoothW = smoothW * (if (hasPressure) 0.52f else 0.72f) + targetW * (if (hasPressure) 0.48f else 0.28f)
                 val mid = if (i < smoothPts.lastIndex) {
                     val p2 = smoothPts[i + 1]
                     Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
@@ -361,7 +392,7 @@ fun DrawScope.drawVectorStroke(
                 drawPath(
                     path = seg,
                     color = baseColor,
-                    style = Stroke(width = smoothW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    style = Stroke(width = smoothW.coerceIn(1.2f, 52f), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }
@@ -455,15 +486,37 @@ fun DrawScope.drawVectorStroke(
             }
         }
         else -> {
-            drawPath(
-                path = path,
-                color = baseColor,
-                style = Stroke(
-                    width = stroke.strokeWidth,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                ),
-            )
+            if (hasPressure && stroke.tool == DrawingTool.PEN) {
+                var smoothW = stroke.strokeWidth * rawPts.first().p.coerceIn(0.32f, 1.55f)
+                for (i in 1 until smoothPts.size) {
+                    val p0 = smoothPts[i - 1]
+                    val p1 = smoothPts[i]
+                    val targetW = StylusInputHelper.computeSegmentWidth(
+                        baseWidth = stroke.strokeWidth,
+                        p0 = rawPts[i - 1].p,
+                        p1 = rawPts[i].p,
+                        hasRealPressure = true,
+                    )
+                    smoothW = smoothW * 0.52f + targetW * 0.48f
+                    drawLine(
+                        color = baseColor,
+                        start = p0,
+                        end = p1,
+                        strokeWidth = smoothW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            } else {
+                drawPath(
+                    path = path,
+                    color = baseColor,
+                    style = Stroke(
+                        width = stroke.strokeWidth,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                    ),
+                )
+            }
         }
     }
 }

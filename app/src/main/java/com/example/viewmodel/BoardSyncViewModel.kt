@@ -97,6 +97,7 @@ data class CanvasUiState(
     val floatingTimerEnabled: Boolean = false,
     val palmEraseEnabled: Boolean = true,
     val palmSensitivity: PalmSensitivity = PalmSensitivity.MEDIUM,
+    val stylusOnlyMode: Boolean = false,
     val spotlightEnabled: Boolean = false,
     val spotlightX: Float = 420f,
     val spotlightY: Float = 320f,
@@ -143,6 +144,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
             palmSensitivity = runCatching {
                 PalmSensitivity.valueOf(prefs.getString("palm_sensitivity", PalmSensitivity.MEDIUM.name) ?: "MEDIUM")
             }.getOrDefault(PalmSensitivity.MEDIUM),
+            stylusOnlyMode = prefs.getBoolean("stylus_only_mode", false),
         )
     )
     val uiState: StateFlow<CanvasUiState> = _uiState.asStateFlow()
@@ -947,6 +949,13 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
     fun setPalmSensitivity(level: PalmSensitivity) {
         prefs.edit().putString("palm_sensitivity", level.name).apply()
         _uiState.update { it.copy(palmSensitivity = level) }
+    }
+
+    fun toggleStylusOnlyMode() {
+        val next = !_uiState.value.stylusOnlyMode
+        prefs.edit().putBoolean("stylus_only_mode", next).apply()
+        _uiState.update { it.copy(stylusOnlyMode = next) }
+        showToast(if (next) "S Pen / Stylus Only enabled" else "Auto Palm Rejection enabled")
     }
     fun toggleSpotlight(broadcast: Boolean = true) {
         val next = !_uiState.value.spotlightEnabled
