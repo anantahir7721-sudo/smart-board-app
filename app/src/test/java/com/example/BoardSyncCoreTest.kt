@@ -7,6 +7,7 @@ import com.example.data.PageSerializer
 import com.example.data.ShapeKind
 import com.example.data.StrokePoint
 import com.example.data.TableElement
+import com.example.data.TextbookDiagramCatalog
 import com.example.math.EquationFormatter
 import com.example.math.Geometry3DCalculator
 import com.example.math.MathEngine
@@ -14,6 +15,8 @@ import com.example.math.ShapeRecognizer
 import com.example.science.PeriodicTableData
 import com.example.ui.canvas.InstrumentSnapping
 import com.example.ui.canvas.RulerInstrumentState
+import com.example.update.ApkCompatibilityResult
+import com.example.update.evaluateApkCompatibility
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -132,5 +135,61 @@ class BoardSyncCoreTest {
         assertEquals(300f, snap.end.x, 0.5f)
         assertEquals(200f, snap.end.y, 0.5f)
         assertTrue(snap.label.contains("0 → 5 cm"))
+    }
+
+    @Test
+    fun `textbook diagram catalog matches english gujarati transliteration and typos offline`() {
+        assertEquals(44, TextbookDiagramCatalog.allDiagrams.size)
+        assertEquals("food_web", TextbookDiagramCatalog.search("Foodweb").firstOrNull()?.id)
+        assertEquals("food_web", TextbookDiagramCatalog.search("આહારજાળ").firstOrNull()?.id)
+        assertEquals("food_web", TextbookDiagramCatalog.search("અહરજાળ").firstOrNull()?.id)
+        assertEquals("food_web", TextbookDiagramCatalog.search("aharjal").firstOrNull()?.id)
+        assertEquals("male_reproductive", TextbookDiagramCatalog.search("Male reproductive system").firstOrNull()?.id)
+        assertEquals("male_reproductive", TextbookDiagramCatalog.search("નર પ્રજનનતંત્ર").firstOrNull()?.id)
+        assertEquals("female_reproductive", TextbookDiagramCatalog.search("Female reproductive system").firstOrNull()?.id)
+        assertTrue(TextbookDiagramCatalog.suggestForText("Today we learn Foodweb").any { it.id == "food_web" })
+        assertTrue(TextbookDiagramCatalog.suggestForText("અહરજાળ વિશે સમજાવો").any { it.id == "food_web" })
+        assertTrue(TextbookDiagramCatalog.suggestForText("Draw human heart").any { it.id == "human_heart" })
+    }
+
+    @Test
+    fun `apk compatibility checker catches package downgrade and signature conflicts`() {
+        val pkg = "com.aistudio.boardsync.kptvxm"
+        val certA = "1E799DD63DEC69575489324A4F06A11549ABFF18B303F67EA9A362706C008968"
+        val certB = "AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899"
+
+        // Matching package, newer build, matching signature (case-insensitive)
+        assertEquals(
+            ApkCompatibilityResult.Compatible,
+            evaluateApkCompatibility(pkg, 3L, setOf(certA), pkg, 4L, setOf(certA.lowercase())),
+        )
+
+        // Key rotation overlap stays compatible
+        assertEquals(
+            ApkCompatibilityResult.Compatible,
+            evaluateApkCompatibility(pkg, 3L, setOf(certA), pkg, 4L, setOf(certA, certB)),
+        )
+
+        // Missing cert info does not falsely block legitimate updates
+        assertEquals(
+            ApkCompatibilityResult.Compatible,
+            evaluateApkCompatibility(pkg, 3L, emptySet(), pkg, 4L, setOf(certA)),
+        )
+
+        // Package mismatch blocked
+        val pkgMismatch = evaluateApkCompatibility(pkg, 3L, setOf(certA), "com.other.app", 4L, setOf(certA))
+        assertTrue(pkgMismatch is ApkCompatibilityResult.Incompatible)
+        assertTrue((pkgMismatch as ApkCompatibilityResult.Incompatible).message.contains("Package mismatch"))
+
+        // Downgrade blocked
+        val downgrade = evaluateApkCompatibility(pkg, 5L, setOf(certA), pkg, 4L, setOf(certA))
+        assertTrue(downgrade is ApkCompatibilityResult.Incompatible)
+        assertTrue((downgrade as ApkCompatibilityResult.Incompatible).message.contains("older"))
+
+        // Different signing key blocked with actionable reinstall message
+        val sigConflict = evaluateApkCompatibility(pkg, 3L, setOf(certA), pkg, 4L, setOf(certB))
+        assertTrue(sigConflict is ApkCompatibilityResult.Incompatible)
+        assertTrue((sigConflict as ApkCompatibilityResult.Incompatible).message.contains("different key"))
+        assertTrue(sigConflict.message.contains("Uninstall"))
     }
 }

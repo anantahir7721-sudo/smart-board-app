@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ElectricBolt
 import androidx.compose.material.icons.rounded.Highlight
 import androidx.compose.material.icons.rounded.HorizontalRule
 import androidx.compose.material.icons.rounded.ImageSearch
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -471,6 +472,7 @@ fun CompactToolsPopup(
     onOpenTextEq: () -> Unit,
     onOpenSticky: () -> Unit,
     onOpenImage: () -> Unit,
+    onOpenDiagrams: () -> Unit,
     onToggleRuler: () -> Unit,
     onToggleProtractor: () -> Unit,
     onToggleCompass: () -> Unit,
@@ -513,7 +515,7 @@ fun CompactToolsPopup(
             )
             ToolsGridRow(
                 listOf(
-                    ToolItem("Select", Icons.Rounded.TouchApp, selectedTool == DrawingTool.SELECT, false) { onSelectTool(DrawingTool.SELECT) },
+                    ToolItem("Diagrams", Icons.Rounded.MenuBook, false, true, onOpenDiagrams),
                     ToolItem("Pan", Icons.Rounded.PanTool, selectedTool == DrawingTool.HAND_PAN, false) { onSelectTool(DrawingTool.HAND_PAN) },
                     ToolItem("Laser", Icons.Rounded.Highlight, selectedTool == DrawingTool.LASER, false) { onSelectTool(DrawingTool.LASER) },
                     ToolItem("Class", Icons.Rounded.School, false, false, onOpenClassroomDialog),

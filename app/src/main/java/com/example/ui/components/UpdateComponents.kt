@@ -64,13 +64,20 @@ fun UpdateBannerCard(
         is UpdateStatus.Downloading,
         is UpdateStatus.NeedsInstallPermission,
         is UpdateStatus.ReadyToInstall -> true
+        is UpdateStatus.Error -> status.showInBanner
         else -> false
     }
     if (!showBanner) return
 
+    val containerColor = if (status is UpdateStatus.Error) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = containerColor,
         tonalElevation = 4.dp,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -189,6 +196,29 @@ fun UpdateBannerCard(
                         )
                         Button(onClick = onRetryInstall, modifier = Modifier.height(48.dp)) {
                             Text("Install")
+                        }
+                    }
+                }
+                is UpdateStatus.Error -> {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Text(
+                            text = status.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Dismiss update error",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                            )
                         }
                     }
                 }

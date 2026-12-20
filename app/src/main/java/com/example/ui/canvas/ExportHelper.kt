@@ -81,9 +81,10 @@ object ExportHelper {
             BitmapFactory.decodeFile(path, bounds)
             var sample = 1
             while (bounds.outWidth / sample > maxSize || bounds.outHeight / sample > maxSize) sample *= 2
+            val isPng = path.endsWith(".png", ignoreCase = true)
             BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
                 inSampleSize = sample
-                inPreferredConfig = Bitmap.Config.RGB_565
+                inPreferredConfig = if (isPng) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
             })
         }.getOrNull()
     }

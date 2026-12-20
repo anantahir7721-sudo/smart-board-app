@@ -49,33 +49,75 @@ jobs:
           fi
 
       - name: Ensure debug signing keystore exists
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.DEBUG_KEYSTORE_BASE64 }}" | base64 -d > debug.keystore
-            echo "Loaded debug.keystore from GitHub Secrets"
-          elif [ -f debug.keystore ]; then
-            echo "Using existing debug.keystore"
-          elif [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
-            echo "Loaded debug.keystore from repo debug.keystore.base64"
-          else
-            echo "Generating fallback debug.keystore for CI build"
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+          LOADED=false
+          validate_ks() {
+            keytool -list -keystore "$1" -storepass android -alias androiddebugkey >/dev/null 2>&1
+          }
+
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > /tmp/ci_debug.keystore 2>/dev/null || true
+            if [ -s /tmp/ci_debug.keystore ] && validate_ks /tmp/ci_debug.keystore; then
+              mv /tmp/ci_debug.keystore debug.keystore
+              echo "Loaded valid debug.keystore from GitHub Secrets"
+              LOADED=true
+            else
+              echo "WARNING: DEBUG_KEYSTORE_BASE64 secret could not be decoded as a valid keystore; falling back to repository keystore."
+              rm -f /tmp/ci_debug.keystore
+            fi
           fi
+
+          if [ "$LOADED" = false ] && [ -f debug.keystore ] && validate_ks debug.keystore; then
+            echo "Using existing valid debug.keystore"
+            LOADED=true
+          fi
+
+          if [ "$LOADED" = false ] && [ -f debug.keystore.base64 ]; then
+            tr -d '\r\n ' < debug.keystore.base64 | base64 -d > /tmp/ci_debug.keystore 2>/dev/null || true
+            if [ -s /tmp/ci_debug.keystore ] && validate_ks /tmp/ci_debug.keystore; then
+              mv /tmp/ci_debug.keystore debug.keystore
+              echo "Loaded valid debug.keystore from repo debug.keystore.base64"
+              LOADED=true
+            else
+              echo "ERROR: debug.keystore.base64 exists but is not a valid Android debug keystore."
+              rm -f /tmp/ci_debug.keystore
+              exit 1
+            fi
+          fi
+
+          if [ "$LOADED" = false ]; then
+            echo "ERROR: No valid debug signing keystore found (checked DEBUG_KEYSTORE_BASE64 secret, debug.keystore, and debug.keystore.base64)."
+            echo "Refusing to generate a random key because it would cause 'package conflicts with an existing package' on updates."
+            exit 1
+          fi
+
+          CERT_SHA256=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d '[:space:]')
+          echo "Signing certificate SHA-256: ${CERT_SHA256:-unknown}"
+          echo "cert_sha256=${CERT_SHA256:-}" >> "$GITHUB_ENV"
 
       - name: Compute version metadata
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "${{ github.run_number }}")
-          VERSION_CODE=$(( COMMIT_COUNT > 1 ? COMMIT_COUNT : ${{ github.run_number }} + 1 ))
+          COMMIT_COUNT=$(git rev-list --count HEAD 2>/dev/null || echo "1")
+          RUN_NUM="${{ github.run_number }}"
+          PREV_CODE=0
+          if gh release download latest -p version.json -O /tmp/prev_version.json 2>/dev/null; then
+            PREV_CODE=$(python3 -c 'import json; print(int(json.load(open("/tmp/prev_version.json")).get("versionCode", 0)))' 2>/dev/null || echo "0")
+            rm -f /tmp/prev_version.json
+          fi
+
+          # Guarantee strictly increasing versionCode even after squash/force-push/shallow history.
+          MIN_NEXT=$(( PREV_CODE + 1 ))
+          VERSION_CODE=$COMMIT_COUNT
+          if [ "$RUN_NUM" -gt "$VERSION_CODE" ]; then VERSION_CODE=$RUN_NUM; fi
+          if [ "$MIN_NEXT" -gt "$VERSION_CODE" ]; then VERSION_CODE=$MIN_NEXT; fi
+          if [ "$VERSION_CODE" -lt 1 ]; then VERSION_CODE=1; fi
+
+          echo "Previous release versionCode=$PREV_CODE, commitCount=$COMMIT_COUNT, runNumber=$RUN_NUM -> new versionCode=$VERSION_CODE"
           VERSION_NAME="1.0.${VERSION_CODE}"
           COMMIT_MSG=$(git log -1 --pretty=%s | tr -d '\r\n')
           SHORT_SHA=$(git rev-parse --short HEAD)
@@ -111,6 +153,18 @@ jobs:
             exit 1
           fi
           cp "$APK_SRC" release_assets/BoardSync-latest.apk
+
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            echo "Verifying APK signature with $APKSIGNER"
+            "$APKSIGNER" verify --print-certs release_assets/BoardSync-latest.apk
+          fi
+
+          AAPT2=$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ]; then
+            "$AAPT2" dump badging release_assets/BoardSync-latest.apk | head -n 5
+          fi
+
           SHA256=$(sha256sum release_assets/BoardSync-latest.apk | awk '{print $1}')
           APK_URL="https://github.com/${{ github.repository }}/releases/download/latest/BoardSync-latest.apk"
 
@@ -122,6 +176,7 @@ jobs:
           export COMMIT_SHA="${{ steps.version.outputs.sha }}"
           export PUBLISHED_AT="${{ steps.version.outputs.published_at }}"
           export SHA256="$SHA256"
+          export SIGNING_CERT_SHA256="${cert_sha256:-}"
           python3 - <<'PY'
           import json, os
           data = {
@@ -133,6 +188,9 @@ jobs:
               "publishedAt": os.environ["PUBLISHED_AT"],
               "sha256": os.environ["SHA256"],
           }
+          cert_sha = os.environ.get("SIGNING_CERT_SHA256", "").strip()
+          if cert_sha:
+              data["signingCertSha256"] = cert_sha
           with open("release_assets/version.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
           PY

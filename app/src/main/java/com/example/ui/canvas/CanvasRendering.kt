@@ -137,45 +137,87 @@ fun DrawScope.drawBoardBackground(
     }
 }
 
-fun DrawScope.drawVectorStroke(
-    stroke: StrokeElement,
-    ecoMode: Boolean = false,
-) {
-    val pts = stroke.points
-    if (pts.isEmpty()) return
-
-    val baseColor = Color(stroke.color).copy(
-        alpha = when (stroke.tool) {
-            DrawingTool.HIGHLIGHTER -> 0.34f
-            DrawingTool.CHALK -> 0.88f
-            else -> stroke.alpha
-        }
-    )
-
-    if (pts.size == 1) {
-        drawCircle(
-            color = baseColor,
-            radius = stroke.strokeWidth / 2f,
-            center = Offset(pts[0].x, pts[0].y),
+private fun smoothStrokePoints(pts: List<com.example.data.StrokePoint>): List<Offset> {
+    if (pts.size <= 2) return pts.map { Offset(it.x, it.y) }
+    val out = ArrayList<Offset>(pts.size)
+    out.add(Offset(pts.first().x, pts.first().y))
+    for (i in 1 until pts.size - 1) {
+        val prev = pts[i - 1]
+        val cur = pts[i]
+        val next = pts[i + 1]
+        // Lightweight 3-tap smoothing filter removes raw digitizer jitter without lag
+        out.add(
+            Offset(
+                x = prev.x * 0.2f + cur.x * 0.6f + next.x * 0.2f,
+                y = prev.y * 0.2f + cur.y * 0.6f + next.y * 0.2f,
+            )
         )
-        return
     }
+    out.add(Offset(pts.last().x, pts.last().y))
+    return out
+}
 
-    val path = Path().apply {
-        moveTo(pts[0].x, pts[0].y)
+private fun buildSmoothPath(pts: List<Offset>, dx: Float = 0f, dy: Float = 0f): Path {
+    return Path().apply {
+        moveTo(pts[0].x + dx, pts[0].y + dy)
         if (pts.size == 2) {
-            lineTo(pts[1].x, pts[1].y)
+            lineTo(pts[1].x + dx, pts[1].y + dy)
         } else {
             for (i in 1 until pts.size - 1) {
                 val p0 = pts[i]
                 val p1 = pts[i + 1]
-                val midX = (p0.x + p1.x) / 2f
-                val midY = (p0.y + p1.y) / 2f
-                quadraticTo(p0.x, p0.y, midX, midY)
+                val midX = (p0.x + p1.x) / 2f + dx
+                val midY = (p0.y + p1.y) / 2f + dy
+                quadraticTo(p0.x + dx, p0.y + dy, midX, midY)
             }
-            lineTo(pts.last().x, pts.last().y)
+            lineTo(pts.last().x + dx, pts.last().y + dy)
         }
     }
+}
+
+private fun chalkHash(seed: Int): Float {
+    var x = seed
+    x = x xor (x shl 13)
+    x = x xor (x shr 17)
+    x = x xor (x shl 5)
+    return ((x and 0xFFFF).toFloat() / 65535f) * 2f - 1f // -1f..1f
+}
+
+fun DrawScope.drawVectorStroke(
+    stroke: StrokeElement,
+    ecoMode: Boolean = false,
+) {
+    val rawPts = stroke.points
+    if (rawPts.isEmpty()) return
+
+    val baseColor = Color(stroke.color).copy(
+        alpha = when (stroke.tool) {
+            DrawingTool.HIGHLIGHTER -> 0.34f
+            DrawingTool.CHALK -> 0.86f
+            else -> stroke.alpha
+        }
+    )
+
+    if (rawPts.size == 1) {
+        val c = Offset(rawPts[0].x, rawPts[0].y)
+        if (stroke.tool == DrawingTool.CHALK && !ecoMode) {
+            drawCircle(baseColor.copy(alpha = 0.22f), stroke.strokeWidth * 0.92f, c)
+            drawCircle(baseColor.copy(alpha = 0.72f), stroke.strokeWidth * 0.54f, c)
+            val s = stroke.id.hashCode()
+            for (k in 0..8) {
+                val ox = chalkHash(s + k * 31) * stroke.strokeWidth * 0.8f
+                val oy = chalkHash(s + k * 57) * stroke.strokeWidth * 0.8f
+                val r = (0.9f + kotlin.math.abs(chalkHash(s + k * 91)) * 1.4f)
+                drawCircle(baseColor.copy(alpha = 0.35f), r, c + Offset(ox, oy))
+            }
+        } else {
+            drawCircle(baseColor, stroke.strokeWidth / 2f, c)
+        }
+        return
+    }
+
+    val smoothPts = smoothStrokePoints(rawPts)
+    val path = buildSmoothPath(smoothPts)
 
     when (stroke.tool) {
         DrawingTool.HIGHLIGHTER -> {
@@ -190,52 +232,103 @@ fun DrawScope.drawVectorStroke(
             )
         }
         DrawingTool.CHALK -> {
-            // Lightweight procedural chalk effect with dual-pass stippled path (no bitmap!)
+            val w = stroke.strokeWidth
+            // Layer 1: Soft powdery chalk dust halo
             drawPath(
                 path = path,
-                color = baseColor,
+                color = baseColor.copy(alpha = if (ecoMode) 0.28f else 0.18f),
                 style = Stroke(
-                    width = stroke.strokeWidth * 1.15f,
+                    width = w * 1.55f,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
-                    pathEffect = if (ecoMode) null else PathEffect.dashPathEffect(floatArrayOf(6f, 2.5f, 3f, 2f)),
+                ),
+            )
+            // Layer 2: Textured primary chalk core with organic surface breakup
+            drawPath(
+                path = path,
+                color = baseColor.copy(alpha = 0.68f),
+                style = Stroke(
+                    width = w * 1.08f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                    pathEffect = if (ecoMode) null else PathEffect.dashPathEffect(floatArrayOf(w * 0.9f + 2f, 1.4f, w * 0.45f + 1.5f, 1.8f)),
                 ),
             )
             if (!ecoMode) {
+                // Layer 3: Offset dry-chalk parallel grain streak (chalk hits board bumps unevenly)
+                val offsetCore = buildSmoothPath(smoothPts, dx = 1.1f, dy = -0.9f)
                 drawPath(
-                    path = path,
-                    color = baseColor.copy(alpha = 0.35f),
+                    path = offsetCore,
+                    color = baseColor.copy(alpha = 0.42f),
                     style = Stroke(
-                        width = stroke.strokeWidth * 1.65f,
+                        width = (w * 0.58f).coerceAtLeast(1.6f),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round,
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5f, 5f)),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.2f, 2.4f, 1.4f, 3.0f)),
                     ),
                 )
+                // Layer 4: Deterministic powdery chalk dust stipple along the curve (zero flicker!)
+                val seedBase = stroke.id.hashCode()
+                val stride = (smoothPts.size / 110).coerceAtLeast(1)
+                val spread = w * 0.68f
+                val maxDotR = (w * 0.16f).coerceIn(1.0f, 2.8f)
+                var i = 0
+                while (i < smoothPts.size) {
+                    val p = smoothPts[i]
+                    val next = smoothPts[min(i + 1, smoothPts.lastIndex)]
+                    val tx = next.x - p.x
+                    val ty = next.y - p.y
+                    val len = sqrt(tx * tx + ty * ty).coerceAtLeast(0.001f)
+                    val nx = -ty / len
+                    val ny = tx / len
+
+                    val h1 = chalkHash(seedBase + i * 37 + 11)
+                    val h2 = chalkHash(seedBase + i * 73 + 29)
+                    val h3 = chalkHash(seedBase + i * 101 + 53)
+                    val h4 = chalkHash(seedBase + i * 149 + 7)
+                    // Dense inner chalk grain speck
+                    drawCircle(
+                        color = baseColor.copy(alpha = 0.28f + kotlin.math.abs(h2) * 0.36f),
+                        radius = (0.7f + kotlin.math.abs(h3) * maxDotR),
+                        center = Offset(p.x + nx * h1 * spread * 0.6f, p.y + ny * h1 * spread * 0.6f),
+                    )
+                    // Outer powdery dust flake
+                    if (kotlin.math.abs(h4) > 0.35f) {
+                        drawCircle(
+                            color = baseColor.copy(alpha = 0.16f + kotlin.math.abs(h4) * 0.20f),
+                            radius = (0.6f + kotlin.math.abs(h1) * maxDotR * 0.8f),
+                            center = Offset(p.x + nx * h4 * spread * 1.25f, p.y + ny * h4 * spread * 1.25f),
+                        )
+                    }
+                    // Tiny micro-hole texture dot (chalk skips microscopic slate grain)
+                    if (i % 3 == 0) {
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.16f),
+                            radius = (0.55f + kotlin.math.abs(h2) * maxDotR * 0.5f),
+                            center = Offset(p.x + nx * h3 * spread * 0.38f, p.y + ny * h3 * spread * 0.38f),
+                        )
+                    }
+                    i += stride
+                }
             }
         }
         DrawingTool.CALLIGRAPHY -> {
-            // Chisel nib angle simulated cleanly by offset parallel ribbon stroke
+            // Smooth chisel nib with layered angled ribbon + ink density shading
             drawPath(
                 path = path,
                 color = baseColor,
                 style = Stroke(
-                    width = stroke.strokeWidth * 1.35f,
+                    width = stroke.strokeWidth * 1.25f,
                     cap = StrokeCap.Square,
                     join = StrokeJoin.Round,
                 ),
             )
             if (!ecoMode) {
                 drawPath(
-                    path = Path().apply {
-                        moveTo(pts[0].x + 2.2f, pts[0].y - 2.2f)
-                        for (i in 1 until pts.size) {
-                            lineTo(pts[i].x + 2.2f, pts[i].y - 2.2f)
-                        }
-                    },
-                    color = baseColor.copy(alpha = 0.55f),
+                    path = buildSmoothPath(smoothPts, dx = stroke.strokeWidth * 0.28f, dy = -stroke.strokeWidth * 0.28f),
+                    color = baseColor.copy(alpha = 0.58f),
                     style = Stroke(
-                        width = stroke.strokeWidth * 0.7f,
+                        width = stroke.strokeWidth * 0.68f,
                         cap = StrokeCap.Butt,
                         join = StrokeJoin.Round,
                     ),
@@ -243,29 +336,40 @@ fun DrawScope.drawVectorStroke(
             }
         }
         DrawingTool.FOUNTAIN -> {
-            // Velocity/pressure tapered fountain pen nib
-            for (i in 1 until pts.size) {
-                val p0 = pts[i - 1]
-                val p1 = pts[i]
+            // Velocity-smoothed fountain pen with silk-damped width transitions & tapered tail
+            var smoothW = stroke.strokeWidth
+            for (i in 1 until smoothPts.size) {
+                val p0 = smoothPts[i - 1]
+                val p1 = smoothPts[i]
                 val dx = p1.x - p0.x
                 val dy = p1.y - p0.y
                 val dist = sqrt(dx * dx + dy * dy)
-                val taper = (1.35f - (dist / 42f)).coerceIn(0.45f, 1.45f)
-                drawLine(
+                val endTaper = if (smoothPts.size > 6 && i > smoothPts.size - 4) {
+                    ((smoothPts.size - i) / 4f).coerceIn(0.42f, 1f)
+                } else 1f
+                val targetW = (stroke.strokeWidth * (1.32f - (dist / 48f)).coerceIn(0.48f, 1.38f) * endTaper).coerceIn(1.4f, 44f)
+                smoothW = smoothW * 0.72f + targetW * 0.28f
+                val mid = if (i < smoothPts.lastIndex) {
+                    val p2 = smoothPts[i + 1]
+                    Offset((p1.x + p2.x) * 0.5f, (p1.y + p2.y) * 0.5f)
+                } else p1
+                val segStart = if (i == 1) p0 else Offset((smoothPts[i - 2].x + p0.x) * 0.5f, (smoothPts[i - 2].y + p0.y) * 0.5f)
+                val seg = Path().apply {
+                    moveTo(segStart.x, segStart.y)
+                    quadraticTo(p0.x, p0.y, mid.x, mid.y)
+                }
+                drawPath(
+                    path = seg,
                     color = baseColor,
-                    start = Offset(p0.x, p0.y),
-                    end = Offset(p1.x, p1.y),
-                    strokeWidth = (stroke.strokeWidth * taper * p1.p).coerceIn(1.5f, 44f),
-                    cap = StrokeCap.Round,
+                    style = Stroke(width = smoothW, cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
             }
         }
         DrawingTool.NEON -> {
-            // Luminous outer glow halo + crisp white core
             if (!ecoMode) {
                 drawPath(
                     path = path,
-                    color = baseColor.copy(alpha = 0.24f),
+                    color = baseColor.copy(alpha = 0.22f),
                     style = Stroke(
                         width = stroke.strokeWidth * 3.1f,
                         cap = StrokeCap.Round,
@@ -277,7 +381,7 @@ fun DrawScope.drawVectorStroke(
                 path = path,
                 color = baseColor.copy(alpha = 0.65f),
                 style = Stroke(
-                    width = stroke.strokeWidth * 1.75f,
+                    width = stroke.strokeWidth * 1.72f,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                 ),
@@ -293,15 +397,15 @@ fun DrawScope.drawVectorStroke(
             )
         }
         DrawingTool.RAINBOW -> {
-            for (i in 1 until pts.size) {
-                val p0 = pts[i - 1]
-                val p1 = pts[i]
-                val hue = ((i * 7f) % 360f)
-                val col = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.88f, 0.95f)))
+            for (i in 1 until smoothPts.size) {
+                val p0 = smoothPts[i - 1]
+                val p1 = smoothPts[i]
+                val hue = ((i * 5.5f) % 360f)
+                val col = Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, 0.88f, 0.96f)))
                 drawLine(
                     color = col,
-                    start = Offset(p0.x, p0.y),
-                    end = Offset(p1.x, p1.y),
+                    start = p0,
+                    end = p1,
                     strokeWidth = stroke.strokeWidth * 1.15f,
                     cap = StrokeCap.Round,
                 )
@@ -329,21 +433,21 @@ fun DrawScope.drawVectorStroke(
                     join = StrokeJoin.Round,
                 ),
             )
-            if (pts.size >= 2) {
-                val prev = pts[(pts.size - 4).coerceAtLeast(0)]
-                val tip = pts.last()
+            if (smoothPts.size >= 2) {
+                val prev = smoothPts[(smoothPts.size - 4).coerceAtLeast(0)]
+                val tip = smoothPts.last()
                 val angle = atan2((tip.y - prev.y).toDouble(), (tip.x - prev.x).toDouble())
                 val headLen = (stroke.strokeWidth * 3.6f).coerceIn(14f, 36f)
                 drawLine(
                     baseColor,
-                    Offset(tip.x, tip.y),
+                    tip,
                     Offset(tip.x - (headLen * cos(angle - 0.5)).toFloat(), tip.y - (headLen * sin(angle - 0.5)).toFloat()),
                     stroke.strokeWidth,
                     StrokeCap.Round,
                 )
                 drawLine(
                     baseColor,
-                    Offset(tip.x, tip.y),
+                    tip,
                     Offset(tip.x - (headLen * cos(angle + 0.5)).toFloat(), tip.y - (headLen * sin(angle + 0.5)).toFloat()),
                     stroke.strokeWidth,
                     StrokeCap.Round,

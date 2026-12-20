@@ -63,6 +63,8 @@ import com.example.data.BoardBackground
 import com.example.data.GridPattern
 import com.example.data.MeasureUnit
 import com.example.data.ShapeKind
+import com.example.data.TextbookDiagram
+import com.example.data.TextbookDiagramCatalog
 import com.example.math.EquationFormatter
 import com.example.ui.theme.InkPresetColors
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -314,10 +316,12 @@ fun BoardBackgroundDialog(
 fun StickyNoteEditorDialog(
     initialText: String = "",
     onCreate: (String, Long) -> Unit,
+    onImportDiagram: (TextbookDiagram) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf(initialText) }
     var color by remember { mutableStateOf(StickyNoteColors.first()) }
+    val matchingDiagrams = remember(text) { TextbookDiagramCatalog.suggestForText(text, limit = 2) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Sticky Note") },
@@ -331,6 +335,25 @@ fun StickyNoteEditorDialog(
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (matchingDiagrams.isNotEmpty()) {
+                    Text(
+                        "Matching Textbook Diagrams",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        matchingDiagrams.forEach { d ->
+                            FilterChip(
+                                selected = false,
+                                onClick = { onImportDiagram(d) },
+                                label = { Text("+ ${d.titleEn}", fontSize = 11.sp, maxLines = 1) },
+                            )
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StickyNoteColors.forEach { c ->
                         Box(
@@ -359,12 +382,14 @@ fun StickyNoteEditorDialog(
 @Composable
 fun TextInputDialog(
     onAddText: (String, Float) -> Unit,
+    onImportDiagram: (TextbookDiagram) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     var text by remember { mutableStateOf("") }
     var sizePx by remember { mutableStateOf(34f) }
     var autoFormatEq by remember { mutableStateOf(true) }
     val isEq = remember(text) { EquationFormatter.looksLikeEquation(text) }
+    val matchingDiagrams = remember(text) { TextbookDiagramCatalog.suggestForText(text, limit = 3) }
     val formattedPreview = remember(text, autoFormatEq) {
         if (autoFormatEq) EquationFormatter.format(text, onlyIfEquation = true) else text
     }
@@ -449,6 +474,41 @@ fun TextInputDialog(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
+                        }
+                    }
+                }
+
+                if (matchingDiagrams.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                "Textbook Diagram Found (Offline)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                matchingDiagrams.forEach { d ->
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = {
+                                            onImportDiagram(d)
+                                            onDismiss()
+                                        },
+                                        label = { Text("+ ${d.titleEn} (${d.titleGu})", fontSize = 11.sp, maxLines = 1) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }

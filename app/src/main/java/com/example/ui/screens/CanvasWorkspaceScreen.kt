@@ -54,9 +54,12 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.ZoomIn
+import android.graphics.Bitmap
 import android.view.MotionEvent
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.pointerInteropFilter
@@ -98,8 +101,12 @@ import com.example.data.ShapeElement
 import com.example.data.ShapeKind
 import com.example.data.StrokeElement
 import com.example.data.StrokePoint
+import com.example.data.TextbookDiagram
+import com.example.data.TextbookDiagramCatalog
 import com.example.data.distanceToSegment
 import com.example.network.WifiSyncState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.ui.canvas.CompassInstrumentState
 import com.example.ui.canvas.CompassOverlay
 import com.example.ui.canvas.ExportHelper
@@ -192,6 +199,7 @@ fun CanvasWorkspaceScreen(
     var showMathLab by remember { mutableStateOf(false) }
     var showClassroomDialog by remember { mutableStateOf(false) }
     var showSearchPenDialog by remember { mutableStateOf(false) }
+    var searchPenInitialTab by remember { mutableStateOf(0) }
     var showDice3DDialog by remember { mutableStateOf(false) }
     var showNameSpinnerDialog by remember { mutableStateOf(false) }
     var showScience3DDialog by remember { mutableStateOf(false) }
@@ -356,11 +364,18 @@ fun CanvasWorkspaceScreen(
                                             }
                                         } else {
                                             activeSnap = null
-                                            activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
+                                            val last = activeStrokePoints.lastOrNull()
+                                            val minDistSq = if (uiState.ecoRamMode) 12f else 5.5f
+                                            if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= minDistSq) {
+                                                activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
+                                            }
                                         }
                                     }
                                     DrawingTool.MAGIC_SHAPE -> {
-                                        activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
+                                        val last = activeStrokePoints.lastOrNull()
+                                        if (last == null || (world.x - last.x) * (world.x - last.x) + (world.y - last.y) * (world.y - last.y) >= 6f) {
+                                            activeStrokePoints.add(StrokePoint(world.x, world.y, 1f))
+                                        }
                                     }
                                     DrawingTool.SHAPE -> {
                                         previewShape = previewShape?.copy(endX = world.x, endY = world.y)
@@ -440,10 +455,35 @@ fun CanvasWorkspaceScreen(
                     // Diagram stamps & graphs
                     page.stamps.forEach { stamp ->
                         drawDiagramStamp(stamp, page.background.isDark)
+                        if (uiState.selectedElementId == stamp.id) {
+                            drawRoundRect(
+                                color = Color(0xFF0B63CE),
+                                topLeft = Offset(stamp.x - 4f, stamp.y - 4f),
+                                size = androidx.compose.ui.geometry.Size(stamp.width + 8f, stamp.height + 8f),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.5f),
+                            )
+                        }
                     }
                     // Vector strokes
                     page.strokes.forEach { stroke ->
                         drawVectorStroke(stroke, ecoMode = uiState.ecoRamMode)
+                        if (uiState.selectedElementId == stroke.id && stroke.points.isNotEmpty()) {
+                            val minX = stroke.points.minOf { it.x } - 10f
+                            val minY = stroke.points.minOf { it.y } - 10f
+                            val maxX = stroke.points.maxOf { it.x } + 10f
+                            val maxY = stroke.points.maxOf { it.y } + 10f
+                            drawRoundRect(
+                                color = Color(0xFF0B63CE),
+                                topLeft = Offset(minX, minY),
+                                size = androidx.compose.ui.geometry.Size((maxX - minX).coerceAtLeast(16f), (maxY - minY).coerceAtLeast(16f)),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 2.8f,
+                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                ),
+                            )
+                        }
                     }
                     // Active live stroke
                     if (activeStrokePoints.isNotEmpty()) {
@@ -458,7 +498,25 @@ fun CanvasWorkspaceScreen(
                         )
                     }
                     // Vector shapes
-                    page.shapes.forEach { shape -> drawVectorShape(shape, isDarkBg = page.background.isDark) }
+                    page.shapes.forEach { shape ->
+                        drawVectorShape(shape, isDarkBg = page.background.isDark)
+                        if (uiState.selectedElementId == shape.id) {
+                            val l = min(shape.startX, shape.endX) - 8f
+                            val t = min(shape.startY, shape.endY) - 8f
+                            val r = max(shape.startX, shape.endX) + 8f
+                            val b = max(shape.startY, shape.endY) + 8f
+                            drawRoundRect(
+                                color = Color(0xFF0B63CE),
+                                topLeft = Offset(l, t),
+                                size = androidx.compose.ui.geometry.Size((r - l).coerceAtLeast(16f), (b - t).coerceAtLeast(16f)),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(10f),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                    width = 2.8f,
+                                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 8f)),
+                                ),
+                            )
+                        }
+                    }
                     previewShape?.let { drawVectorShape(it, isDarkBg = page.background.isDark) }
 
                     // Fading laser trail
@@ -492,28 +550,44 @@ fun CanvasWorkspaceScreen(
                 }
             }
 
-            // 2. Inserted RAM-safe RGB_565 images in world coordinates
+            // 2. Inserted images & transparent textbook diagrams in world coordinates (draggable!)
             page.images.forEach { img ->
-                val bmp = remember(img.localPath) { ExportHelper.loadThumbnailBitmap(img.localPath) }
+                val bmp = remember(img.localPath) { ExportHelper.loadThumbnailBitmap(img.localPath, maxSize = 720) }
                 if (bmp != null) {
                     val sx = panOffset.x + img.x * zoom
                     val sy = panOffset.y + img.y * zoom
                     val isSel = uiState.selectedElementId == img.id
+                    val isDiagram = img.localPath.contains("tb_")
+                    val cardBg = when {
+                        isDiagram && page.background.isDark -> Color(0xF0F8FAFC)
+                        else -> Color.Transparent
+                    }
                     Box(
                         modifier = Modifier
                             .offset { IntOffset(sx.roundToInt(), sy.roundToInt()) }
-                            .size((img.width * zoom).dp / 2.2f, (img.height * zoom).dp / 2.2f)
+                            .size((img.width * zoom).dp / 1.85f, (img.height * zoom).dp / 1.85f)
                             .clip(RoundedCornerShape(10.dp))
+                            .background(cardBg)
                             .border(
-                                width = if (isSel) 2.5.dp else 1.dp,
+                                width = if (isSel) 2.5.dp else 0.dp,
                                 color = if (isSel) MaterialTheme.colorScheme.primary else Color.Transparent,
                                 shape = RoundedCornerShape(10.dp),
-                            ),
+                            )
+                            .pointerInput(img.id, zoom) {
+                                detectDragGestures(
+                                    onDragStart = { viewModel.selectElement(img.id) },
+                                ) { change, drag ->
+                                    change.consume()
+                                    viewModel.moveElement(img.id, drag.x / zoom, drag.y / zoom)
+                                }
+                            }
+                            .clickable { viewModel.selectElement(img.id) }
+                            .padding(if (isDiagram && page.background.isDark) 6.dp else 0.dp),
                     ) {
                         Image(
                             bitmap = bmp.asImageBitmap(),
-                            contentDescription = "Inserted board image",
-                            contentScale = ContentScale.Crop,
+                            contentDescription = if (isDiagram) "Textbook science diagram" else "Inserted board image",
+                            contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -918,6 +992,7 @@ fun CanvasWorkspaceScreen(
                     },
                     onOpenSearchPen = {
                         activePopup = DockPopupType.NONE
+                        searchPenInitialTab = 1
                         showSearchPenDialog = true
                     },
                     onColorSelected = { viewModel.setInkColor(it) },
@@ -983,6 +1058,11 @@ fun CanvasWorkspaceScreen(
                         activePopup = DockPopupType.NONE
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
+                    onOpenDiagrams = {
+                        activePopup = DockPopupType.NONE
+                        searchPenInitialTab = 0
+                        showSearchPenDialog = true
+                    },
                     onToggleRuler = { viewModel.toggleRuler(); activePopup = DockPopupType.NONE },
                     onToggleProtractor = { viewModel.toggleProtractor(); activePopup = DockPopupType.NONE },
                     onToggleCompass = { viewModel.toggleCompass(); activePopup = DockPopupType.NONE },
@@ -1003,7 +1083,25 @@ fun CanvasWorkspaceScreen(
             }
         }
 
-        // 7. Clean Floating Bottom Dock (8 controls, compact popups above!)
+        // Floating Offline Textbook Diagram Auto-Suggestion Popup while teaching
+        AnimatedVisibility(
+            visible = uiState.suggestedDiagrams.isNotEmpty() && activePopup == DockPopupType.NONE,
+            enter = fadeIn() + slideInVertically { it / 3 },
+            exit = fadeOut() + slideOutVertically { it / 3 },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(bottom = 86.dp, start = 12.dp, end = 12.dp),
+        ) {
+            DiagramSuggestionPopup(
+                queryLabel = uiState.suggestionQueryLabel,
+                diagrams = uiState.suggestedDiagrams,
+                onImport = { d -> viewModel.insertTextbookDiagram(d) },
+                onDismiss = { viewModel.dismissDiagramSuggestions() },
+            )
+        }
+
+        // 7. Clean Floating Bottom Dock (includes direct Select button!)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -1040,6 +1138,17 @@ fun CanvasWorkspaceScreen(
                             .background(Color(uiState.inkColor))
                             .border(2.5.dp, MaterialTheme.colorScheme.outline, CircleShape),
                     )
+                }
+
+                // Select anything (strokes, shapes, images, diagrams, texts, notes, tables, stamps)
+                DockToolButton(
+                    label = "Select",
+                    icon = Icons.Rounded.TouchApp,
+                    selected = uiState.selectedTool == DrawingTool.SELECT,
+                    tag = "dock_select_button",
+                ) {
+                    activePopup = DockPopupType.NONE
+                    viewModel.selectTool(DrawingTool.SELECT)
                 }
 
                 // Pen (all pens + Search Pen in compact popup)
@@ -1112,9 +1221,9 @@ fun CanvasWorkspaceScreen(
                     activePopup = if (activePopup == DockPopupType.SHAPES) DockPopupType.NONE else DockPopupType.SHAPES
                 }
 
-                // Tools (Table, Text/Eq, Note, Image, Select, Pan, Laser, Geometry, Classroom)
+                // Tools (Table, Text/Eq, Note, Image, Diagrams, Pan, Laser, Geometry, Classroom)
                 val anyToolActive = uiState.selectedTool in setOf(
-                    DrawingTool.SELECT, DrawingTool.HAND_PAN, DrawingTool.LASER
+                    DrawingTool.HAND_PAN, DrawingTool.LASER
                 ) || uiState.showRuler || uiState.showProtractor || uiState.showCompass ||
                     uiState.showSetSquare || uiState.spotlightEnabled || uiState.curtainEnabled ||
                     uiState.magnifierEnabled || uiState.scoreboardEnabled || uiState.floatingTimerEnabled ||
@@ -1136,6 +1245,8 @@ fun CanvasWorkspaceScreen(
     // Dialogs (only full editors/pickers remain dialogs)
     if (showSearchPenDialog) {
         SearchPenDialog(
+            initialTab = searchPenInitialTab,
+            onSelectDiagram = { diagram -> viewModel.insertTextbookDiagram(diagram) },
             onSelectImage = { result -> viewModel.insertSearchedImage(result) },
             onDismiss = { showSearchPenDialog = false },
         )
@@ -1152,6 +1263,7 @@ fun CanvasWorkspaceScreen(
     if (showStickyDialog) {
         StickyNoteEditorDialog(
             onCreate = { txt, col -> viewModel.addStickyNote(txt, col) },
+            onImportDiagram = { d -> viewModel.insertTextbookDiagram(d) },
             onDismiss = { showStickyDialog = false },
         )
     }
@@ -1165,6 +1277,7 @@ fun CanvasWorkspaceScreen(
     if (showTextDialog) {
         TextInputDialog(
             onAddText = { txt, sz -> viewModel.addTextElement(txt, fontSize = sz) },
+            onImportDiagram = { d -> viewModel.insertTextbookDiagram(d) },
             onDismiss = { showTextDialog = false },
         )
     }
@@ -1342,29 +1455,140 @@ private fun eraseNear(
     }
 }
 
+@Composable
+private fun DiagramSuggestionPopup(
+    queryLabel: String,
+    diagrams: List<TextbookDiagram>,
+    onImport: (TextbookDiagram) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
+        tonalElevation = 10.dp,
+        shadowElevation = 8.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+        ),
+        modifier = Modifier.widthIn(min = 260.dp, max = 380.dp),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Textbook diagram for \"$queryLabel\"",
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss diagram suggestion", modifier = Modifier.size(18.dp))
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                diagrams.forEach { d ->
+                    var bmp by remember(d.assetPath) { mutableStateOf<Bitmap?>(null) }
+                    LaunchedEffect(d.assetPath) {
+                        bmp = withContext(Dispatchers.IO) {
+                            TextbookDiagramCatalog.loadAssetBitmap(context, d.assetPath, maxSize = 200)
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .width(142.dp)
+                            .clickable { onImport(d) }
+                            .testTag("suggest_diagram_${d.id}"),
+                    ) {
+                        Column(modifier = Modifier.padding(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xFFF8FAFC))
+                                    .padding(4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val loaded = bmp
+                                if (loaded != null) {
+                                    Image(
+                                        bitmap = loaded.asImageBitmap(),
+                                        contentDescription = d.titleEn,
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                            Text(d.titleEn, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(d.titleGu, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(
+                                text = "+ Add (${d.displayChapter})",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private fun findElementAt(world: Offset, page: com.example.data.BoardPageData): String? {
-    page.stickyNotes.asReversed().firstOrNull {
-        world.x in it.x..(it.x + it.width) && world.y in it.y..(it.y + it.height)
+    page.tables.asReversed().firstOrNull { t ->
+        val estW = t.colWidths.sum() * t.scaleFactor
+        val estH = t.rowHeights.sum() * t.scaleFactor
+        world.x in (t.x - 10f)..(t.x + estW + 10f) && world.y in (t.y - 10f)..(t.y + estH + 10f)
     }?.let { return it.id }
 
-    page.stamps.asReversed().firstOrNull {
-        world.x in it.x..(it.x + it.width) && world.y in it.y..(it.y + it.height)
+    page.stickyNotes.asReversed().firstOrNull {
+        world.x in (it.x - 8f)..(it.x + it.width + 8f) && world.y in (it.y - 8f)..(it.y + it.height + 8f)
+    }?.let { return it.id }
+
+    page.texts.asReversed().firstOrNull { t ->
+        val estW = (t.text.length * t.fontSize * 0.42f).coerceIn(60f, 520f)
+        val estH = (t.fontSize * 1.4f).coerceAtLeast(40f)
+        world.x in (t.x - 12f)..(t.x + estW + 12f) && world.y in (t.y - 12f)..(t.y + estH + 12f)
     }?.let { return it.id }
 
     page.images.asReversed().firstOrNull {
-        world.x in it.x..(it.x + it.width) && world.y in it.y..(it.y + it.height)
+        world.x in (it.x - 12f)..(it.x + it.width + 12f) && world.y in (it.y - 12f)..(it.y + it.height + 12f)
+    }?.let { return it.id }
+
+    page.stamps.asReversed().firstOrNull {
+        world.x in (it.x - 8f)..(it.x + it.width + 8f) && world.y in (it.y - 8f)..(it.y + it.height + 8f)
     }?.let { return it.id }
 
     page.shapes.asReversed().firstOrNull {
-        val l = min(it.startX, it.endX) - 16f
-        val r = max(it.startX, it.endX) + 16f
-        val t = min(it.startY, it.endY) - 16f
-        val b = max(it.startY, it.endY) + 16f
+        val l = min(it.startX, it.endX) - 20f
+        val r = max(it.startX, it.endX) + 20f
+        val t = min(it.startY, it.endY) - 20f
+        val b = max(it.startY, it.endY) + 20f
         world.x in l..r && world.y in t..b
     }?.let { return it.id }
 
     page.strokes.asReversed().firstOrNull { s ->
-        s.points.any { p -> abs(p.x - world.x) < 28f && abs(p.y - world.y) < 28f }
+        val hit = max(28f, s.strokeWidth * 1.6f)
+        s.points.indices.any { i ->
+            val p = s.points[i]
+            val nearPt = abs(p.x - world.x) < hit && abs(p.y - world.y) < hit
+            val nearSeg = if (i > 0) {
+                val prev = s.points[i - 1]
+                distanceToSegment(world, Offset(prev.x, prev.y), Offset(p.x, p.y)) <= hit
+            } else false
+            nearPt || nearSeg
+        }
     }?.let { return it.id }
 
     return null

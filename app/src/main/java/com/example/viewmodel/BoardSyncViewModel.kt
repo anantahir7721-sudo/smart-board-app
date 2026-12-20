@@ -25,6 +25,8 @@ import com.example.data.StrokeElement
 import com.example.data.StrokePoint
 import com.example.data.TableElement
 import com.example.data.TextElement
+import com.example.data.TextbookDiagram
+import com.example.data.TextbookDiagramCatalog
 import com.example.math.EquationFormatter
 import com.example.math.ShapeRecognizer
 import com.example.network.SearchImageResult
@@ -107,6 +109,8 @@ data class CanvasUiState(
     val memoryStats: BoardMemoryStats = BoardMemoryStats(),
     val timer: TimerState = TimerState(),
     val zoomResetSignal: Int = 0,
+    val suggestedDiagrams: List<TextbookDiagram> = emptyList(),
+    val suggestionQueryLabel: String = "",
 ) {
     val activePage: BoardPageData
         get() = pages.getOrElse(activePageIndex.coerceIn(0, (pages.size - 1).coerceAtLeast(0))) {
@@ -507,6 +511,7 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
         val idx = _uiState.value.activePageIndex
         applyPageMutation(idx, broadcast = true) { it.copy(stickyNotes = it.stickyNotes + note) }
         wifiEngine.sendNote(idx, note)
+        checkDiagramSuggestions(clean)
     }
 
     fun addTextElement(text: String, x: Float = 140f, y: Float = 180f, fontSize: Float = 32f) {
@@ -516,6 +521,54 @@ class BoardSyncViewModel(application: Application) : AndroidViewModel(applicatio
         val idx = _uiState.value.activePageIndex
         applyPageMutation(idx, broadcast = true) { it.copy(texts = it.texts + el) }
         wifiEngine.sendText(idx, el)
+        checkDiagramSuggestions(clean)
+    }
+
+    private fun checkDiagramSuggestions(text: String) {
+        val matches = TextbookDiagramCatalog.suggestForText(text, limit = 3)
+        if (matches.isNotEmpty()) {
+            _uiState.update {
+                it.copy(
+                    suggestedDiagrams = matches,
+                    suggestionQueryLabel = text.trim().take(28),
+                )
+            }
+        }
+    }
+
+    fun dismissDiagramSuggestions() {
+        _uiState.update { it.copy(suggestedDiagrams = emptyList(), suggestionQueryLabel = "") }
+    }
+
+    fun insertTextbookDiagram(diagram: TextbookDiagram) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = TextbookDiagramCatalog.materializeDiagramToCache(getApplication(), diagram)
+            if (res == null) {
+                showToast("Could not load diagram")
+                return@launch
+            }
+            val (path, dims) = res
+            val idx = _uiState.value.activePageIndex
+            val offsetCount = (_uiState.value.activePage.images.size % 5) * 28f
+            val el = ImageElement(
+                localPath = path,
+                x = 130f + offsetCount,
+                y = 130f + offsetCount,
+                width = dims.first,
+                height = dims.second,
+            )
+            withContext(Dispatchers.Main) {
+                applyPageMutation(idx, broadcast = false) { it.copy(images = it.images + el) }
+                _uiState.update {
+                    it.copy(
+                        selectedElementId = el.id,
+                        suggestedDiagrams = emptyList(),
+                        suggestionQueryLabel = "",
+                        toastMessage = "Added ${diagram.titleEn}",
+                    )
+                }
+            }
+        }
     }
 
     fun addStamp(stamp: StampElement) {
